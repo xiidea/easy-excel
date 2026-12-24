@@ -747,14 +747,9 @@ func (w *Workbook) applyStyleEntries(sheet string, st *sheetState, indices []int
 				}
 				styleIDs[string(set)] = id
 			}
-			tl, err := excelize.CoordinatesToCellName(from, top)
-			if err != nil {
-				return err
-			}
-			br, err := excelize.CoordinatesToCellName(to, bottom)
-			if err != nil {
-				return err
-			}
+			// SetCellStyle rejects a bad cell name
+			tl, _ := excelize.CoordinatesToCellName(from, top)
+			br, _ := excelize.CoordinatesToCellName(to, bottom)
 			return w.f.SetCellStyle(sheet, tl, br, id)
 		}
 		// entries start and end at few columns, but a report is narrow

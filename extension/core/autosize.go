@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"math"
 	"sort"
 	"strings"
@@ -110,6 +111,11 @@ type mergedRows struct {
 // inside merged ranges are skipped, like PhpSpreadsheet — a merged title must
 // not stretch its first column — except the top cell of a vertical merge.
 func (w *Workbook) autoSizeSheet(sheet string, st *sheetState) error {
+	rows, err := w.f.Rows(sheet)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
 	merges, err := w.mergesByColumn(sheet, st.autoCols)
 	if err != nil {
 		return err
@@ -120,11 +126,6 @@ func (w *Workbook) autoSizeSheet(sheet string, st *sheetState) error {
 	}
 	sort.Ints(cols)
 
-	rows, err := w.f.Rows(sheet)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
 	widest := make([]float64, len(cols))
 	metrics := map[int]textMetrics{}
 	for row := 1; rows.Next(); row++ {
@@ -147,20 +148,15 @@ func (w *Workbook) autoSizeSheet(sheet string, st *sheetState) error {
 			if len(pending) > 0 && pending[0].r1 <= row && !(pending[0].vertical && pending[0].r1 == row) {
 				continue
 			}
-			axis, err := excelize.CoordinatesToCellName(c, row)
-			if err != nil {
-				return err
-			}
+			axis, _ := excelize.CoordinatesToCellName(c, row) // GetCellStyle rejects a bad one
 			id, err := w.f.GetCellStyle(sheet, axis)
+			m, ok := metrics[id]
+			if err == nil && !ok {
+				m, err = w.textMetrics(id)
+				metrics[id] = m
+			}
 			if err != nil {
 				return err
-			}
-			m, ok := metrics[id]
-			if !ok {
-				if m, err = w.textMetrics(id); err != nil {
-					return err
-				}
-				metrics[id] = m
 			}
 			widest[i] = max(widest[i], m.pixels(values[c-1]))
 		}
@@ -168,16 +164,15 @@ func (w *Workbook) autoSizeSheet(sheet string, st *sheetState) error {
 	if err := rows.Error(); err != nil {
 		return err
 	}
+	err = nil
 	for i, px := range widest {
 		if px == 0 {
 			continue
 		}
 		width := min(math.Round(px*w.widthPerPixel()*1000)/1000, 254)
-		if err := w.fSetColWidth(sheet, colWidthOp{c1: cols[i], c2: cols[i], width: width}); err != nil {
-			return err
-		}
+		err = errors.Join(err, w.fSetColWidth(sheet, colWidthOp{c1: cols[i], c2: cols[i], width: width}))
 	}
-	return nil
+	return err
 }
 
 func (w *Workbook) mergesByColumn(sheet string, wanted map[int]bool) (map[int][]mergedRows, error) {
@@ -187,11 +182,9 @@ func (w *Workbook) mergesByColumn(sheet string, wanted map[int]bool) (map[int][]
 	}
 	out := map[int][]mergedRows{}
 	for _, m := range merged {
-		c1, r1, err1 := excelize.CellNameToCoordinates(m.GetStartAxis())
-		c2, r2, err2 := excelize.CellNameToCoordinates(m.GetEndAxis())
-		if err1 != nil || err2 != nil {
-			continue
-		}
+		// GetMergeCells has already rejected malformed ranges
+		c1, r1, _ := excelize.CellNameToCoordinates(m.GetStartAxis())
+		c2, r2, _ := excelize.CellNameToCoordinates(m.GetEndAxis())
 		for c := c1; c <= c2; c++ {
 			if wanted[c] {
 				out[c] = append(out[c], mergedRows{r1: r1, r2: r2, vertical: c1 == c2})

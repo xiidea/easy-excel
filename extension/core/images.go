@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
 	"math"
 
@@ -38,26 +39,33 @@ func (w *Workbook) ImagesJSON(sheet string) (string, error) {
 	out := []loadedImage{}
 	if st.random() {
 		cells, err := w.f.GetPictureCells(sheet)
-		if err != nil {
-			return "", err
-		}
-		seen := map[string]bool{}
-		for _, cell := range cells {
-			if seen[cell] {
-				continue
-			}
-			seen[cell] = true
-			pics, err := w.f.GetPictures(sheet, cell)
-			if err != nil {
-				return "", err
-			}
+		for _, cell := range distinct(cells) {
+			pics, picErr := w.f.GetPictures(sheet, cell)
+			err = errors.Join(err, picErr)
 			for _, p := range pics {
 				out = append(out, describePicture(cell, p))
 			}
 		}
+		if err != nil {
+			return "", err
+		}
 	}
 	encoded, err := json.Marshal(out)
 	return string(encoded), err
+}
+
+// distinct drops repeats, keeping first-seen order: excelize lists a cell twice
+// when it holds both an in-cell and a floating picture.
+func distinct(cells []string) []string {
+	out := make([]string, 0, len(cells))
+	seen := make(map[string]bool, len(cells))
+	for _, cell := range cells {
+		if !seen[cell] {
+			seen[cell] = true
+			out = append(out, cell)
+		}
+	}
+	return out
 }
 
 func describePicture(cell string, p excelize.Picture) loadedImage {
