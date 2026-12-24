@@ -86,6 +86,21 @@ class PivotField
         return $this;
     }
 
+    /**
+     * Marks the field as a value. The first aggregation is the field's own;
+     * further ones exist only as PivotDataFields on the table.
+     *
+     * @internal
+     */
+    public function addAggregation(string $subtotal, ?string $caption): void
+    {
+        if (!$this->dataField) {
+            $this->dataField = true;
+            $this->subtotal = $subtotal;
+            $this->dataFieldCaption = $caption;
+        }
+    }
+
     public function getSubtotal(): ?string
     {
         return $this->subtotal;

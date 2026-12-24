@@ -23,6 +23,9 @@ final class EasyExcelFake
     /** @var array<int, array<string, list<array{table: string, cache: string}>>> handle → sheet → pivot parts */
     public static array $loadedPivots = [];
 
+    /** @var array<int, array<string, list<array<string, mixed>>>> handle → sheet → pictures a "source file" carried */
+    public static array $loadedImages = [];
+
     /** Makes easy_excel_set_pivot_tables fail after logging, like a table the engine rejects. */
     public static bool $failPivotTables = false;
 
@@ -43,6 +46,7 @@ final class EasyExcelFake
     {
         self::$loadedSparklines = [];
         self::$loadedPivots = [];
+        self::$loadedImages = [];
         self::$failPivotTables = false;
         self::$displayText = [];
         self::$store = [];
@@ -415,6 +419,56 @@ function easy_excel_set_comment(int $handle, string $sheet, string $cell, string
     EasyExcelFake::$log[] = ['set_comment', [$handle, $sheet, $cell, $author, $text]];
 
     return null;
+}
+
+function easy_excel_get_comments(int $handle, string $sheet): array
+{
+    EasyExcelFake::$log[] = ['get_comments', [$handle, $sheet]];
+    $out = [];
+    foreach (EasyExcelFake::$log as [$fn, $args]) {
+        if ($fn === 'set_comment' && $args[0] === $handle && $args[1] === $sheet) {
+            $out[$args[2]] = ['cell' => $args[2], 'author' => $args[3], 'text' => $args[4]];
+        }
+        if ($fn === 'remove_comment' && $args[0] === $handle && $args[1] === $sheet) {
+            unset($out[$args[2]]);
+        }
+    }
+
+    return [\json_encode(\array_values($out)), null];
+}
+
+function easy_excel_remove_comment(int $handle, string $sheet, string $cell): ?string
+{
+    EasyExcelFake::$log[] = ['remove_comment', [$handle, $sheet, $cell]];
+
+    return null;
+}
+
+function easy_excel_get_images(int $handle, string $sheet): array
+{
+    return [\json_encode(EasyExcelFake::$loadedImages[$handle][$sheet] ?? []), null];
+}
+
+function easy_excel_remove_images(int $handle, string $sheet, string $cell): ?string
+{
+    EasyExcelFake::$log[] = ['remove_images', [$handle, $sheet, $cell]];
+
+    return null;
+}
+
+function easy_excel_clear_col_autosize(int $handle, string $sheet, int $startCol, int $endCol): ?string
+{
+    EasyExcelFake::$log[] = ['clear_col_autosize', [$handle, $sheet, $startCol, $endCol]];
+
+    return null;
+}
+
+function easy_excel_cell_exists(int $handle, string $sheet, string $cell): array
+{
+    [$col, $row] = \EasyExcel\Compat\Cell\Coordinate::indexesFromString($cell);
+
+    return [isset(EasyExcelFake::sheet($handle, $sheet)['cells'][$row][$col])
+        || \easy_excel_get_style($handle, $sheet, $cell)[0] !== '[]', null];
 }
 
 function easy_excel_defined_name(int $handle, string $name, string $refersTo, string $scopeSheet): ?string

@@ -18,6 +18,7 @@ use EasyExcel\Compat\Shared\Date;
 use EasyExcel\Compat\Spreadsheet;
 use EasyExcel\Compat\Style\Color;
 use EasyExcel\Compat\Style\Style;
+use EasyExcel\Compat\Worksheet\PivotTable\PivotDataField;
 use EasyExcel\Compat\Worksheet\PivotTable\PivotField;
 use EasyExcel\Compat\Worksheet\PivotTable\PivotTable;
 use EasyExcel\Compat\Worksheet\Sparkline\Sparkline;
@@ -38,6 +39,8 @@ class Worksheet
 {
     /** Buffered rows before an automatic flush. */
     public const FLUSH_AFTER_ROWS = 512;
+
+    public const SHEET_TITLE_MAXIMUM_LENGTH = 31;
 
     public const BREAK_NONE = 0;
 
@@ -72,6 +75,11 @@ class Worksheet
     public function getParent(): ?Spreadsheet
     {
         return $this->parent;
+    }
+
+    public function getParentOrThrow(): Spreadsheet
+    {
+        return $this->parent ?? throw new Exception('Sheet does not have a parent');
     }
 
     /** @internal called by Spreadsheet::addSheet() when attaching a detached sheet */
@@ -123,13 +131,102 @@ class Worksheet
 
     public function addDrawing(Drawing $drawing): void
     {
+        $this->loadDrawings();
         $this->drawings[] = $drawing;
     }
 
-    /** @return list<Drawing> */
+    /**
+     * Drawings attached this session plus, on a loaded workbook, the pictures
+     * its file carried. MemoryDrawings are not listed.
+     *
+     * @return list<Drawing>
+     */
     public function getDrawingCollection(): array
     {
+        $this->loadDrawings();
+
         return $this->drawings;
+    }
+
+    private bool $drawingsLoaded = false;
+
+    /** @var list<MemoryDrawing> */
+    private array $memoryDrawings = [];
+
+    /** Directory the pictures of a loaded file are extracted to, for Drawing::getPath(). */
+    private ?string $imageDir = null;
+
+    /** @internal */
+    public function addMemoryDrawing(MemoryDrawing $drawing): void
+    {
+        $this->memoryDrawings[] = $drawing;
+    }
+
+    private static function makeImageDir(string $parent): string
+    {
+        $dir = $parent . '/eexcel-img-' . \bin2hex(\random_bytes(8));
+        if (!@\mkdir($dir, 0700)) {
+            throw new Exception("Could not create temporary directory $dir");
+        }
+
+        return $dir;
+    }
+
+    /** @internal must run before a drawing is added, or it would be listed twice */
+    public function loadDrawings(): void
+    {
+        if ($this->drawingsLoaded) {
+            return;
+        }
+        $this->drawingsLoaded = true;
+        if ($this->parent === null || !$this->parent->isLoaded()) {
+            return;
+        }
+        $loaded = [];
+        foreach (Native::getImages($this->workbookHandle(), $this->title) as $i => $image) {
+            if ($this->imageDir === null) {
+                $this->imageDir = self::makeImageDir(\sys_get_temp_dir());
+            }
+            $path = $this->imageDir . '/image' . ($i + 1) . $image['extension'];
+            \file_put_contents($path, \base64_decode($image['data']));
+            $loaded[] = Drawing::existing($this, $path, $image);
+        }
+        $this->drawings = [...$loaded, ...$this->drawings];
+    }
+
+    /** @internal */
+    public function discardExtractedImages(): void
+    {
+        if ($this->imageDir !== null) {
+            \array_map(\unlink(...), \glob($this->imageDir . '/*') ?: []);
+            @\rmdir($this->imageDir);
+            $this->imageDir = null;
+        }
+    }
+
+    /**
+     * @internal send drawings changed since they were attached or loaded
+     * (Writer\Xlsx save). Pictures are removed by cell, so everything else
+     * anchored on such a cell is sent again too.
+     */
+    public function writeDrawings(): void
+    {
+        $changed = \array_filter($this->drawings, static fn (Drawing $d): bool => $d->isChanged());
+        if ($changed === []) {
+            return;
+        }
+        $cells = [];
+        foreach ($changed as $drawing) {
+            $cells[$drawing->sentCell()] = true;
+        }
+        foreach (\array_keys($cells) as $cell) {
+            Native::removeImages($this->workbookHandle(), $this->title, $cell);
+        }
+        foreach ([...$this->drawings, ...$this->memoryDrawings] as $drawing) {
+            if (isset($cells[$drawing->sentCell()])) {
+                $drawing->send();
+            }
+        }
     }
 
     // --- writes ---------------------------------------------------------------
@@ -263,6 +360,15 @@ class Worksheet
         return new Cell($this, Coordinate::stringFromColumnIndex($col) . $row);
     }
 
+    /** True when the cell holds a value, a formula or a style. */
+    public function cellExists(string|array $coordinate): bool
+    {
+        $this->flush();
+        [$col, $row] = $this->toIndexes($coordinate);
+
+        return Native::cellExists($this->workbookHandle(), $this->title, Coordinate::stringFromColumnIndex($col) . $row);
+    }
+
     public function getCellByColumnAndRow(int $columnIndex, int $row): Cell
     {
         return new Cell($this, Coordinate::stringFromColumnIndex($columnIndex) . $row);
@@ -363,20 +469,53 @@ class Worksheet
         return $out;
     }
 
+    /**
+     * PhpSpreadsheet creates a cell when it styles one, so styled cells count
+     * towards the highest row and column even when they hold no value.
+     *
+     * @var array<int, int> column => last styled row
+     */
+    private array $styledRows = [];
+
+    /** @internal called for every cell style; full rows and columns create no cells */
+    public function touchRange(string $range): void
+    {
+        if (!\preg_match('/^\$?[A-Z]+\$?\d+(:\$?[A-Z]+\$?\d+)?$/', $range)) {
+            return;
+        }
+        [[$c1, $r1], [$c2, $r2]] = Coordinate::rangeBoundaries(\str_replace('$', '', $range));
+        for ($c = (int) $c1; $c <= $c2; ++$c) {
+            $this->styledRows[$c] = \max($this->styledRows[$c] ?? 1, (int) $r1, (int) $r2);
+        }
+    }
+
+    /**
+     * Highest row with a cell. With a column, styled cells are looked up in
+     * that column; values are still counted sheet-wide.
+     */
     public function getHighestRow(?string $column = null): int
     {
         $this->flush();
         [$maxRow] = Native::dimensions($this->workbookHandle(), $this->title);
+        $styled = $column === null
+            ? ($this->styledRows === [] ? 0 : \max($this->styledRows))
+            : ($this->styledRows[Coordinate::columnIndexFromString($column)] ?? 0);
 
-        return \max($maxRow, 1);
+        return \max($maxRow, $styled, 1);
     }
 
     public function getHighestColumn(?int $row = null): string
     {
         $this->flush();
         [, $maxCol] = Native::dimensions($this->workbookHandle(), $this->title);
+        $styled = 0;
+        foreach ($this->styledRows as $col => $lastRow) {
+            if ($row === null || $lastRow >= $row) {
+                $styled = \max($styled, $col);
+            }
+        }
 
-        return Coordinate::stringFromColumnIndex(\max($maxCol, 1));
+        return Coordinate::stringFromColumnIndex(\max($maxCol, $styled, 1));
     }
 
     public function getHighestDataRow(?string $column = null): int
@@ -449,10 +588,62 @@ class Worksheet
         $this->conditionalRegistry[$range] = $rules;
     }
 
-    /** @internal */
-    public function recallConditionalStyles(string $range): array
+    /** @return array<string, list<\EasyExcel\Compat\Style\Conditional>> rules keyed by range, the source file's included */
+    public function getConditionalStylesCollection(): array
     {
-        return $this->conditionalRegistry[$range] ?? [];
+        $rules = \array_map(
+            static fn (array $specs): array => \array_map(\EasyExcel\Compat\Style\Conditional::fromSpec(...), $specs),
+            Native::getConditionals($this->workbookHandle(), $this->title),
+        );
+        // the caller's own objects where they were set in this session
+        foreach ($this->conditionalRegistry as $range => $set) {
+            if ($set !== []) {
+                $rules[$range] = $set;
+            }
+        }
+
+        return \array_filter($rules, static fn (array $set): bool => $set !== []);
+    }
+
+    /** The range with conditional formatting that contains the cell. */
+    public function getConditionalRange(string $coordinate): ?string
+    {
+        return $this->rangeContaining($coordinate, $this->getConditionalStylesCollection());
+    }
+
+    /** @return list<\EasyExcel\Compat\Style\Conditional> the rules that apply to a cell, or were set on exactly this range */
+    public function getConditionalStyles(string $coordinate): array
+    {
+        if (($this->conditionalRegistry[$coordinate] ?? []) !== []) {
+            return $this->conditionalRegistry[$coordinate];
+        }
+        $rules = $this->getConditionalStylesCollection();
+        $range = isset($rules[$coordinate]) ? $coordinate : $this->rangeContaining($coordinate, $rules);
+
+        return $range === null ? [] : $rules[$range];
+    }
+
+    /** @param array<string, mixed> $byRange */
+    private function rangeContaining(string $coordinate, array $byRange): ?string
+    {
+        $coordinate = \strtoupper(\str_replace('$', '', $coordinate));
+        if (!\preg_match('/^[A-Z]+\d+$/', $coordinate)) {
+            return null;
+        }
+        [$col, $row] = Coordinate::indexesFromString($coordinate);
+        foreach (\array_keys($byRange) as $ranges) {
+            foreach (\preg_split('/[\s,]+/', \str_replace('$', '', (string) $ranges)) ?: [] as $range) {
+                if (!\preg_match('/^[A-Z]+\d+(:[A-Z]+\d+)?$/', $range)) {
+                    continue;
+                }
+                [[$c1, $r1], [$c2, $r2]] = Coordinate::rangeBoundaries($range);
+                if ($col >= $c1 && $col <= $c2 && $row >= $r1 && $row <= $r2) {
+                    return (string) $ranges;
+                }
+            }
+        }
+
+        return null;
     }
 
     /** @var array<string, ColumnDimension> */
@@ -661,13 +852,95 @@ class Worksheet
         return $this;
     }
 
-    public function getComment(string|array $cellCoordinate): Comment
+    /** @var array<string, Comment>|null null until first used */
+    private ?array $comments = null;
+
+    /** @return array<string, Comment> keyed by cell, the source file's comments included */
+    public function getComments(): array
     {
-        if (\is_array($cellCoordinate)) {
-            $cellCoordinate = Coordinate::stringFromColumnIndex($cellCoordinate[0]) . $cellCoordinate[1];
+        if ($this->comments === null) {
+            $this->comments = [];
+            foreach (Native::getComments($this->workbookHandle(), $this->title) as $c) {
+                $this->comments[$c['cell']] = Comment::existing($this, $c['cell'], $c['author'], $c['text']);
+            }
         }
 
-        return new Comment($this, $cellCoordinate);
+        return $this->comments;
+    }
+
+    public function getComment(string|array $cellCoordinate): Comment
+    {
+        $cell = $this->commentCell($cellCoordinate);
+        $this->getComments();
+
+        return $this->comments[$cell] ??= new Comment($this, $cell);
+    }
+
+    public function removeComment(string|array $cellCoordinate): static
+    {
+        $cell = $this->commentCell($cellCoordinate);
+        if (isset($this->getComments()[$cell])) {
+            unset($this->comments[$cell]);
+            Native::removeComment($this->workbookHandle(), $this->title, $cell);
+        }
+
+        return $this;
+    }
+
+    private function commentCell(string|array $coordinate): string
+    {
+        [$col, $row] = $this->toIndexes(\is_string($coordinate) ? \strtoupper(\str_replace('$', '', $coordinate)) : $coordinate);
+
+        return Coordinate::stringFromColumnIndex($col) . $row;
+    }
+
+    /**
+     * Follow $count rows or columns inserted before ($count > 0) or removed
+     * from ($count < 0) $at. The extension shifts what it stores itself; this
+     * is the state the shim keeps.
+     */
+    private function shiftState(bool $rows, int $at, int $count): void
+    {
+        // null: the row or column was removed
+        $shift = static fn (int $i): ?int => match (true) {
+            $i < $at => $i,
+            $count < 0 && $i < $at - $count => null,
+            default => $i + $count,
+        };
+        $move = static function (string $cell) use ($rows, $shift): ?string {
+            [$col, $row] = Coordinate::indexesFromString($cell);
+            $to = $shift($rows ? $row : $col);
+
+            return $to === null ? null : ($rows
+                ? Coordinate::stringFromColumnIndex($col) . $to
+                : Coordinate::stringFromColumnIndex($to) . $row);
+        };
+
+        $styled = [];
+        foreach ($this->styledRows as $col => $lastRow) {
+            if ($rows) {
+                $styled[$col] = $shift($lastRow) ?? \max($at - 1, 1);
+            } elseif (($to = $shift($col)) !== null) {
+                $styled[$to] = $lastRow;
+            }
+        }
+        $this->styledRows = $styled;
+        // read back from the extension, which moved the ranges
+        $this->conditionalRegistry = [];
+
+        if ($this->comments !== null) {
+            $comments = [];
+            foreach ($this->comments as $cell => $comment) {
+                if (($to = $move($cell)) !== null) {
+                    $comment->moveTo($to);
+                    $comments[$to] = $comment;
+                }
+            }
+            $this->comments = $comments;
+        }
+        foreach ([...$this->drawings, ...$this->memoryDrawings] as $drawing) {
+            $drawing->shift($move);
+        }
     }
 
     public function getCommentByColumnAndRow(int $columnIndex, int $row): Comment
@@ -704,6 +977,7 @@ class Worksheet
     {
         $this->flush();
         Native::insertRows($this->workbookHandle(), $this->title, $before, $count);
+        $this->shiftState(true, $before, $count);
 
         return $this;
     }
@@ -712,6 +986,7 @@ class Worksheet
     {
         $this->flush();
         Native::removeRows($this->workbookHandle(), $this->title, $row, $count);
+        $this->shiftState(true, $row, -$count);
 
         return $this;
     }
@@ -720,6 +995,7 @@ class Worksheet
     {
         $this->flush();
         Native::insertCols($this->workbookHandle(), $this->title, Coordinate::columnIndexFromString($before), $count);
+        $this->shiftState(false, Coordinate::columnIndexFromString($before), $count);
 
         return $this;
     }
@@ -728,6 +1004,7 @@ class Worksheet
     {
         $this->flush();
         Native::insertCols($this->workbookHandle(), $this->title, $beforeColumnIndex, $count);
+        $this->shiftState(false, $beforeColumnIndex, $count);
 
         return $this;
     }
@@ -736,6 +1013,7 @@ class Worksheet
     {
         $this->flush();
         Native::removeCols($this->workbookHandle(), $this->title, Coordinate::columnIndexFromString($column), $count);
+        $this->shiftState(false, Coordinate::columnIndexFromString($column), -$count);
 
         return $this;
     }
@@ -744,6 +1022,7 @@ class Worksheet
     {
         $this->flush();
         Native::removeCols($this->workbookHandle(), $this->title, $columnIndex, $count);
+        $this->shiftState(false, $columnIndex, -$count);
 
         return $this;
     }
@@ -1058,12 +1337,13 @@ class Worksheet
             'columns' => $axis($pivotTable->getColumnFields()),
             'filters' => $axis($pivotTable->getPageFields()),
             'data' => \array_map(
-                static fn (PivotField $f): array => [
-                    'field' => $f->getName(),
+                // the index is what identifies the column, as in dataField@fld
+                static fn (PivotDataField $f): array => [
+                    'field' => $cache->getCacheFieldName($f->getFieldIndex()) ?? $f->getName(),
                     'subtotal' => $f->getSubtotal() ?? PivotField::SUBTOTAL_SUM,
-                    'caption' => $f->getDataFieldCaption() ?? '',
+                    'caption' => $f->getCaption() ?? '',
                 ],
-                $pivotTable->getDataFields(),
+                $pivotTable->getDataFieldDefinitions(),
             ),
         ];
     }

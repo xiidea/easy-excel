@@ -16,6 +16,8 @@ class RowCellIterator implements \Iterator
 {
     private int $position;
 
+    private bool $onlyExisting = false;
+
     private int $startColumn;
 
     private int $endColumn;
@@ -35,6 +37,28 @@ class RowCellIterator implements \Iterator
     public function rewind(): void
     {
         $this->position = $this->startColumn;
+        $this->skipMissing(1);
+    }
+
+    public function getIterateOnlyExistingCells(): bool
+    {
+        return $this->onlyExisting;
+    }
+
+    /** Skip cells that hold neither a value nor a style. */
+    public function setIterateOnlyExistingCells(bool $value): static
+    {
+        $this->onlyExisting = $value;
+        $this->skipMissing(1);
+
+        return $this;
+    }
+
+    private function skipMissing(int $step): void
+    {
+        while ($this->onlyExisting && $this->valid() && !$this->worksheet->cellExists($this->key() . $this->rowIndex)) {
+            $this->position += $step;
+        }
     }
 
     public function current(): Cell
@@ -50,11 +74,13 @@ class RowCellIterator implements \Iterator
     public function next(): void
     {
         ++$this->position;
+        $this->skipMissing(1);
     }
 
     public function prev(): void
     {
         --$this->position;
+        $this->skipMissing(-1);
     }
 
     public function valid(): bool

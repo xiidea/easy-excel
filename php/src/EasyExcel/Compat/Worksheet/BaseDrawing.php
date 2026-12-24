@@ -20,6 +20,8 @@ abstract class BaseDrawing
 
     protected string $coordinates = 'A1';
 
+    protected string $coordinates2 = '';
+
     protected int $offsetX = 0;
 
     protected int $offsetY = 0;
@@ -65,6 +67,59 @@ abstract class BaseDrawing
     {
         return $this->coordinates;
     }
+
+    /**
+     * Bottom-right cell of a two-cell anchor. Kept for code that lays images
+     * out itself; pictures are saved with a one-cell anchor and their size.
+     */
+    public function setCoordinates2(string $coordinates2): static
+    {
+        $this->coordinates2 = $coordinates2;
+
+        return $this;
+    }
+
+    public function getCoordinates2(): string
+    {
+        return $this->coordinates2;
+    }
+
+    protected bool $resizeProportional = true;
+
+    /** Accepted for source compatibility: width and height are always independent here. */
+    public function setResizeProportional(bool $resizeProportional): static
+    {
+        $this->resizeProportional = $resizeProportional;
+
+        return $this;
+    }
+
+    public function getResizeProportional(): bool
+    {
+        return $this->resizeProportional;
+    }
+
+    /** Cell the extension holds this drawing at. */
+    protected string $sentCell = '';
+
+    /** @internal */
+    public function sentCell(): string
+    {
+        return $this->sentCell;
+    }
+
+    /** @internal @param \Closure(string): ?string $move new cell for a cell, null when it was removed */
+    public function shift(\Closure $move): void
+    {
+        $this->sentCell = $move($this->sentCell) ?? $this->sentCell;
+        $this->coordinates = $move($this->coordinates) ?? $this->coordinates;
+        if ($this->coordinates2 !== '') {
+            $this->coordinates2 = $move($this->coordinates2) ?? $this->coordinates2;
+        }
+    }
+
+    /** @internal send the drawing to the extension */
+    abstract public function send(): void;
 
     public function setOffsetX(int $offsetX): static
     {

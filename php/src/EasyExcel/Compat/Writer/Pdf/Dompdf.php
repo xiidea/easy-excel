@@ -12,8 +12,12 @@ use EasyExcel\Compat\Writer\Pdf;
  */
 class Dompdf extends Pdf
 {
-    /** The external writer. Overridable so a test can inject a double. */
-    protected function createExternalWriterInstance(): object
+    /**
+     * The external writer; see Mpdf for why it has no native return type.
+     *
+     * @return object
+     */
+    protected function createExternalWriterInstance()
     {
         if (!\class_exists(\Dompdf\Dompdf::class)) {
             throw new Exception('dompdf/dompdf is required for the Dompdf writer; run composer require dompdf/dompdf');

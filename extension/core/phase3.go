@@ -49,10 +49,12 @@ type imageSpec struct {
 	Data      string `json:"data"`      // base64-encoded image bytes
 	Extension string `json:"extension"` // ".png" / ".jpeg" / ".gif" for Data
 	Name      string `json:"name"`
-	OffsetX   int    `json:"offsetX"`
-	OffsetY   int    `json:"offsetY"`
-	Width     int    `json:"width"`  // desired px; 0 = natural size
-	Height    int    `json:"height"` // desired px; 0 = natural size
+	// alternative text; report templates keep metadata in it
+	Description string `json:"description"`
+	OffsetX     int    `json:"offsetX"`
+	OffsetY     int    `json:"offsetY"`
+	Width       int    `json:"width"`  // desired px; 0 = natural size
+	Height      int    `json:"height"` // desired px; 0 = natural size
 }
 
 // AddImage queues a picture anchored at cell. The file is resolved against
@@ -195,6 +197,7 @@ func (w *Workbook) applyImage(sheet string, op pendingOp) error {
 	}
 	opts := &excelize.GraphicOptions{
 		Name:    spec.Name,
+		AltText: spec.Description,
 		OffsetX: spec.OffsetX,
 		OffsetY: spec.OffsetY,
 		ScaleX:  1,

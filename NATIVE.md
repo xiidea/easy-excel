@@ -125,12 +125,16 @@ easy_excel_apply_style(int $handle, string $sheet, string $range, string $styleJ
 easy_excel_set_number_format(int $handle, string $sheet, string $range, string $code): ?string
 easy_excel_merge_cells(int $handle, string $sheet, string $range): ?string
 easy_excel_set_col_width(int $handle, string $sheet, int $startCol, int $endCol, float $width): ?string
-easy_excel_set_col_autosize(int $handle, string $sheet, int $startCol, int $endCol): ?string  // approximated at save
+easy_excel_set_col_autosize(int $handle, string $sheet, int $startCol, int $endCol): ?string  // measured at save
+easy_excel_clear_col_autosize(int $handle, string $sheet, int $startCol, int $endCol): ?string
 easy_excel_set_row_height(int $handle, string $sheet, int $row, float $height): ?string
 easy_excel_freeze_panes(int $handle, string $sheet, string $topLeftCell): ?string  // "" or "A1" unfreezes
 easy_excel_auto_filter(int $handle, string $sheet, string $range): ?string
 easy_excel_set_hyperlink(int $handle, string $sheet, string $cell, string $url, string $tooltip): ?string
 easy_excel_set_comment(int $handle, string $sheet, string $cell, string $author, string $text): ?string
+easy_excel_get_comments(int $handle, string $sheet): array            // [json, error]: [{"cell","author","text"}]
+easy_excel_remove_comment(int $handle, string $sheet, string $cell): ?string
+easy_excel_cell_exists(int $handle, string $sheet, string $cell): array  // [bool, error]: value, formula or style
 easy_excel_defined_name(int $handle, string $name, string $refersTo, string $scopeSheet): ?string
 easy_excel_page_setup(int $handle, string $sheet, string $orientation, int $paperSize, int $fitToWidth, int $fitToHeight): ?string
 // orientation "" keeps current; paperSize <= 0 and fit* < 0 mean "not set"
@@ -177,6 +181,11 @@ easy_excel_add_image(int $handle, string $sheet, string $cell, string $imageJson
 // {"path":"/data/logo.png","name":"Logo","offsetX":5,"offsetY":5,
 //  "width":120,"height":0}   width/height px; 0 keeps natural size,
 //                            one side set keeps aspect ratio
+// "description" is the alternative text
+easy_excel_get_images(int $handle, string $sheet): array
+// [json, error]: [{"cell","name","description","extension","data" (base64),
+//                  "width","height","offsetX","offsetY"}]
+easy_excel_remove_images(int $handle, string $sheet, string $cell): ?string  // every picture on that cell
 
 easy_excel_protect_sheet(int $handle, string $sheet, string $protectionJson): ?string
 // {"sheet":true,"password":"...","formatCells":true,...}

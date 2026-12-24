@@ -9,12 +9,12 @@ clear "not yet supported" exception. Phase numbers refer to PLAN.md §13.
 | Area | API | Notes |
 |---|---|---|
 | Workbook | `new Spreadsheet()`, `getActiveSheet`, `get/setActiveSheetIndex(+ByName)`, `createSheet`, `getSheet(+ByName)`, `getSheetCount/Names`, `getAllSheets`, `getIndex`, `removeSheetByIndex`, `disconnectWorksheets`, `garbageCollect` | default sheet is named `Worksheet`, like PhpSpreadsheet |
-| Worksheet | `setCellValue(+ByColumnAndRow)`, `setCellValueExplicit(+ByColumnAndRow)`, `getCell(+ByColumnAndRow)`, `fromArray`, `toArray`, `rangeToArray`, `getHighestRow/Column(+Data)`, `getTitle/setTitle`, `mergeCells` | per-cell writes are buffered and batched (512 rows/CGO call) |
+| Worksheet | `setCellValue(+ByColumnAndRow)`, `setCellValueExplicit(+ByColumnAndRow)`, `getCell(+ByColumnAndRow)`, `fromArray`, `toArray`, `rangeToArray`, `getHighestRow/Column(+Data)`, `getTitle/setTitle`, `mergeCells`, `cellExists`, `getParentOrThrow` | per-cell writes are buffered and batched (512 rows/CGO call); cells styled in this session count for `getHighestRow/Column` even when empty |
 | Cell | `getValue`, `getCalculatedValue`, `getFormattedValue`, `setValue`, `setValueExplicit`, `getCoordinate`, `getWorksheet`, `getDataType` | data lives in Go; Cell is a coordinate facade |
 | Coordinate | `columnIndexFromString`, `stringFromColumnIndex`, `coordinateFromString`, `indexesFromString`, `rangeBoundaries`, `rangeDimension`, `splitRange` | pure PHP port |
 | DataType | all `TYPE_*` constants | |
 | Shared\Date | `PHPToExcel`, `dateTimeToExcel`, `timestampToExcel`, `stringToExcel`, `excelToDateTimeObject`, `excelToTimestamp`, `formattedPHPToExcel`, 1900/1904 calendars | Julian-day algorithm ported verbatim, incl. the 1900 leap-year bug |
-| IOFactory | `createWriter/Reader` (Xlsx, Csv, Html), `load`, `identify` | |
+| IOFactory | `createWriter/Reader` (Xlsx, Csv, Html), `registerWriter/Reader`, `load`, `identify` | a registered class replaces the built-in one of the same type |
 | Writer\IWriter, Writer\BaseWriter | full PhpSpreadsheet contract (`SAVE_WITH_CHARTS`/`DISABLE_PRECALCULATE_FORMULAE`, include-charts / pre-calculate / disk-caching accessors, `openFileHandle`/`processFlags`/`maybeCloseFileHandle`) | extend `BaseWriter` (or implement `IWriter`) for custom writers; the built-in writers extend it. Chart and disk-cache flags are state-only; **pre-calculate is wired through** (divergence 24) |
 | Writer\Xlsx | `save` (paths, stream-wrapper URLs — `php://`, `gaufrette://`, `s3://`, … — and open resources) | wrapper targets are staged through a local temp file (the extension only writes real paths) |
 | Writer\Csv | `set/getDelimiter`, `setEnclosure` (only `"`), `set/getLineEnding`, `set/getUseBOM`, `set/getSheetIndex`, `save` (paths, stream-wrapper URLs, open resources) | plus `setSanitizeFormulas()` (easy-excel extra, opt-in OWASP guard) |
@@ -29,10 +29,10 @@ clear "not yet supported" exception. Phase numbers refer to PLAN.md §13.
 |---|---|---|
 | Style | `getStyle(range)->applyFromArray`, `getFont` (bold/italic/size/name/underline/strikethrough/color/super/subscript), `getFill` (pattern fills + start/end color), `getBorders` (top/bottom/left/right/allBorders/outline, style + color), `getAlignment` (horizontal/vertical/wrapText/shrinkToFit/textRotation/indent), `getProtection` (locked/hidden), `getNumberFormat` | partial styles layer in application order like PhpSpreadsheet's supervisor; styles applied **before** their rows are written ride the StreamWriter at zero cost |
 | Style helpers | `Color` (ARGB/RGB + constants), all `Border::BORDER_*`, `Fill::FILL_*`, `Alignment::HORIZONTAL_*/VERTICAL_*`, `Protection::PROTECTION_*`, `NumberFormat::FORMAT_*` constants | |
-| Dimensions | `getColumnDimension(+ByColumn)->setWidth/setAutoSize`, `getRowDimension->setRowHeight`, `getDefaultRowDimension->setRowHeight`, `getDefaultColumnDimension->setWidth` | auto-size is approximated at save time (divergence 10); the default dimensions map to `sheetFormatPr` and never degrade a streaming sheet — prefer them over per-row heights for uniform sizing |
+| Dimensions | `getColumnDimension(+ByColumn)->setWidth/setAutoSize`, `getRowDimension->setRowHeight`, `getDefaultRowDimension->setRowHeight`, `getDefaultColumnDimension->setWidth` | widths and heights take an optional unit (`px`, `pt`, `cm`…); auto-size is measured once at save (divergence 10) and wins over a width until `setAutoSize(false)`; the default dimensions map to `sheetFormatPr` and never degrade a streaming sheet — prefer them over per-row heights for uniform sizing |
 | Structure | `mergeCells`, `setAutoFilter`, `freezePane(+ByColumnAndRow)`, `unfreezePane` | merges/widths/panes set before streaming use the StreamWriter's native support |
 | Hyperlinks | `Cell::getHyperlink()->setUrl/setTooltip`, `Worksheet::setHyperlink` | `sheet://` URLs become internal links |
-| Comments | `getComment(+ByColumnAndRow)`, `Comment::setAuthor`, `getText()->createText/createTextRun/getPlainText` | plain text only; run formatting throws |
+| Comments | `getComment(+ByColumnAndRow)`, `getComments`, `removeComment`, `Comment::setAuthor`, `getText()->createText/createTextRun/getPlainText` | plain text only; run formatting throws; the source file's comments are included and follow row/column edits |
 | Defined names | `Spreadsheet::addNamedRange/addDefinedName`, `NamedRange` | |
 | Page setup | `getPageSetup()->setOrientation/setPaperSize/setFitToWidth/setFitToHeight/setFitToPage` | applied at save |
 
@@ -43,7 +43,7 @@ clear "not yet supported" exception. Phase numbers refer to PLAN.md §13.
 | Formulas | `getCalculatedValue()`, `toArray(calculateFormulas: true)`, `rangeToArray(...)` | delegated to excelize's engine: **466 of PhpSpreadsheet's 529 functions** available, per-function table in [FORMULAS.md](FORMULAS.md); cached results in loaded files are trusted |
 | Data validation | `Cell::getDataValidation()` (bound, setters apply), `Cell::setDataValidation`, `Worksheet::setDataValidation(range, dv)`, all `TYPE_*`/`OPERATOR_*`/`STYLE_*` constants | list (literal + range source), whole/decimal/date/time/textLength/custom |
 | Conditional formatting | `getStyle(range)->setConditionalStyles([Conditional…])`, `Conditional` (cellIs/containsText/expression + operators, `getStyle()` detached collector, `setStopIfTrue`) | plus easy-excel extras `setColorScale(min, max, mid?)` and `setDataBar(color)` (PhpSpreadsheet models these as separate classes) |
-| Images | `Worksheet\Drawing`: `setName/setDescription/setPath/setCoordinates/setOffsetX/Y/setWidth/setHeight/setWorksheet` | width/height scale from the decoded PNG/JPEG/GIF dimensions; aspect kept when only one side is set |
+| Images | `Worksheet\Drawing`: `setName/setDescription/setPath/setCoordinates/setOffsetX/Y/setWidth/setHeight/setWorksheet` | width/height scale from the decoded PNG/JPEG/GIF dimensions; aspect kept when only one side is set. `getDrawingCollection()` includes a loaded file's pictures (extracted to temporary files); a drawing changed after it was attached or loaded is written again at save. `setCoordinates2()` is kept but not saved (divergence 25) |
 | Sheet protection | `getProtection()->setSheet/setPassword` + all action-lock flags | applied at save; workbook encryption is not supported |
 | Charts | **native API only**: `Worksheet::addNativeChart($cell, $spec)` / `Native::addChart` with a declarative spec (type, series, title, legend, size); types: area/bar/barStacked/col/colStacked/doughnut/line/pie/radar/scatter | PhpSpreadsheet's `Chart` object model is **not** mapped — see "Not yet supported" |
 | Auto-filter | `setAutoFilter` on streamed sheets | now injected into the saved container (no degrade); see divergence 16 |
@@ -55,7 +55,7 @@ clear "not yet supported" exception. Phase numbers refer to PLAN.md §13.
 | Value binders | `Cell::setValueBinder/getValueBinder`, `IValueBinder`, `DefaultValueBinder` (+`dataTypeForValue`) | custom binders run in PHP before the write buffer; `fromArray` routes per cell through them (still batched); without a custom binder the bulk fast path is unchanged |
 | Document properties | `getProperties()->setTitle/setSubject/setCreator/setLastModifiedBy/setDescription/setKeywords/setCategory/setCompany/setCreated/setModified`; custom properties (`setCustomProperty/getCustomProperty*/isCustomPropertySet/removeCustomProperty`, `PROPERTY_TYPE_*` constants) | `setManager` accepted but PHP-side only (excelize exposes no field); custom props persist via the docProps/custom.xml part |
 | Print layout | `setRowsToRepeatAtTop(+ByStartAndEnd)`, `setColumnsToRepeatAtLeftByStartAndEnd`, `setPrintArea` | implemented as the reserved `_xlnm.Print_Titles` / `_xlnm.Print_Area` defined names |
-| Conditional getter | `getStyle(range)->getConditionalStyles()` | returns rules set on that exact range **this session**; loaded files are not introspected |
+| Conditional getter | `getStyle(range)->getConditionalStyles()`, `Worksheet::getConditionalStyles/getConditionalStylesCollection/getConditionalRange` | rules set on that range or on a range containing the cell, loaded files included |
 | **Workbook encryption** | `Writer\Xlsx::setPassword()`, `Reader\Xlsx::setPassword()` (easy-excel extras — PhpSpreadsheet cannot encrypt xlsx) | agile encryption via excelize; encrypting disables the auto-filter container patch (filters ride the degrade) |
 | Fills & borders | gradient fills (`linear`/`path` + `setRotation`), diagonal borders (`getDiagonal`, `setDiagonalDirection`, `Borders::DIAGONAL_*`) | gradient angles bucket to excelize shading directions (divergence 20) |
 | Merges | `unmergeCells`, `getMergeCells()` | reading merges degrades a streaming sheet, like other reads |
@@ -132,8 +132,8 @@ clear "not yet supported" exception. Phase numbers refer to PLAN.md §13.
 |---|---|---|
 | Sparklines | `Worksheet\Sparkline\SparklineType`, `Sparkline`, `SparklineGroup` (all getters/setters, `EMPTY_AS_*`/`AXIS_*`), `Worksheet::addSparkline/addSparklineGroup/getSparklineGroupCollection/removeSparklineGroupCollection` | `excelize.AddSparkline`, sent by `Writer\Xlsx::save()` rather than on add, because upstream returns the group for further formatting. Written groups are frozen and cannot be removed (divergence 32) |
 | Loaded sparklines | `Reader\Xlsx\Sparklines` (constructor + `load()`), and `getSparklineGroupCollection()` on a loaded sheet | at open the extension byte-scans each in-memory worksheet part for the sparkline `<ext>`; the first collection access parses it with `Reader\Xlsx\Sparklines`. Those groups are already in the file, so they arrive written (frozen) and are not re-sent on save. See divergence 35 for very large sheets |
-| Pivot tables | `Worksheet\PivotTable\PivotTableBuilder` (`addRowField`/`addColumnField`/`addPageField`/`addDataField`, `groupFieldBy*`, `build`), `PivotTable`, `PivotField`, `PivotCacheDefinition`, `PivotFieldGroup`; `Worksheet::addPivotTable/getPivotTables/getPivotTableCollection/getPivotTableNames/getPivotTableByName/removePivotTableCollection` | generated tables go through `excelize.AddPivotTable` at `Writer\Xlsx::save()`, with refresh-on-load set and PhpSpreadsheet's writer defaults (grand totals, `PivotStyleLight16`). Each save replaces the sheet's generated set, so edits and `removePivotTableCollection()` reach the next save. Tables from a loaded file are left as excelize keeps them. The builder reads the source range in bulk, not cell by cell. Grouping is not written (divergence 33); see divergence 34 for re-saves |
-| Loaded pivot tables | `Reader\Xlsx\PivotTableReader` (constructor + `load()`), and the pivot collection on a loaded sheet | at open the extension follows each sheet's rels to its pivot table and cache parts (small, always in memory); the first collection access parses them with `Reader\Xlsx\PivotTableReader`. They are not generated, so saving leaves the file's own parts untouched, as PhpSpreadsheet writes loaded pivots back verbatim. Like upstream, data-field captions are not read |
+| Pivot tables | `Worksheet\PivotTable\PivotTableBuilder` (`addRowField`/`addColumnField`/`addPageField`/`addDataField`, `groupFieldBy*`, `build`), `PivotTable`, `PivotField`, `PivotDataField` (5.13), `PivotCacheDefinition`, `PivotFieldGroup`; `Worksheet::addPivotTable/getPivotTables/getPivotTableCollection/getPivotTableNames/getPivotTableByName/removePivotTableCollection` | generated tables go through `excelize.AddPivotTable` at `Writer\Xlsx::save()`, with refresh-on-load set and PhpSpreadsheet's writer defaults (grand totals, `PivotStyleLight16`). Each save replaces the sheet's generated set, so edits and `removePivotTableCollection()` reach the next save. Tables from a loaded file are left as excelize keeps them. The builder reads the source range in bulk, not cell by cell. As in 5.13, a column can be aggregated several times and also sit on an axis; `PivotTable::getDataFieldDefinitions()` lists every aggregation and is what gets written, so change values there rather than on the `PivotField` after `build()`. Grouping is not written (divergence 33); see divergence 34 for re-saves |
+| Loaded pivot tables | `Reader\Xlsx\PivotTableReader` (constructor + `load()`), and the pivot collection on a loaded sheet | at open the extension follows each sheet's rels to its pivot table and cache parts (small, always in memory); the first collection access parses them with `Reader\Xlsx\PivotTableReader`. They are not generated, so saving leaves the file's own parts untouched, as PhpSpreadsheet writes loaded pivots back verbatim. Every aggregation is read, with its caption |
 
 ## Documented divergences
 
@@ -169,20 +169,18 @@ clear "not yet supported" exception. Phase numbers refer to PLAN.md §13.
    the one-time degrade **at save** (not immediately). For big exports, style
    headers/columns first, then bulk-write.
 10. **Auto-size width** — PhpSpreadsheet measures rendered text with font
-    metrics; easy-excel approximates with `max character count + 2`,
-    applied at save. Visually close, not byte-identical.
+    metrics; easy-excel uses the formulas of PhpSpreadsheet's default (approximate)
+    method, applied once per sheet at save: character count per font family
+    and size, line breaks, indent, rotation and one-column merges. The exact
+    (GD/TrueType) method is not available.
 11. **Hyperlinks, comments, auto-size, page setup, validations, conditional
     formats, images, protection, charts** — excelize cannot stream these, so
     they are applied at save (degrading once if the sheet streamed). The data
     path itself stays streaming.
-12. **Range style layering** — `getStyle('A1:C10')` applies one merged style
-    per region. Earlier styles fully containing the range are folded in, and
-    intersections with partially-overlapping earlier styles are re-applied
-    with their own fold (so a broad late style does not clobber narrower
-    earlier ones — the column-formats-then-sheet-alignment pattern works).
-    Only deeper overlap chains (three-way partial overlaps whose pairwise
-    intersections again partially overlap) can differ from PhpSpreadsheet's
-    strict per-cell layering.
+12. **Range style layering** — every cell ends up with all the styles that
+    cover it, in call order, like PhpSpreadsheet, for any number of calls and
+    any range size. A cell style applied at save costs per style call, not per
+    cell.
 13. **Full-column styles** (`getStyle('C')`) on streamed sheets style every
     written cell; cells never written in that column stay default (the column
     style is also recorded for files saved without streaming).

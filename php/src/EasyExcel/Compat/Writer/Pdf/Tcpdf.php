@@ -16,12 +16,15 @@ class Tcpdf extends Pdf
     /**
      * The external writer.
      *
-     * Returns `object` rather than the concrete class so the hook stays
-     * usable when the library is absent — a subclass may inject a double.
+     * No native return type: PHP would have to load the library's class to
+     * check a subclass that declares it (upstream's signature), which is
+     * fatal when the library is not installed.
      *
      * @param float[]|string $paperSize
+     *
+     * @return object
      */
-    protected function createExternalWriterInstance(string $orientation, string $unit, $paperSize): object
+    protected function createExternalWriterInstance(string $orientation, string $unit, $paperSize)
     {
         if (!\class_exists(\TCPDF::class)) {
             throw new Exception('tecnickcom/tcpdf is required for the Tcpdf writer; run composer require tecnickcom/tcpdf');

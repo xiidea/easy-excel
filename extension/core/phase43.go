@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"maps"
 	"strconv"
 
 	"github.com/xuri/excelize/v2"
@@ -50,7 +51,7 @@ func (w *Workbook) InsertRows(sheet string, row, n int) error {
 	if st.maxRow >= row {
 		st.maxRow += n
 	}
-	return nil
+	return w.shiftComments(sheet, true, row, n)
 }
 
 // RemoveRows deletes n rows starting at row (1-based).
@@ -80,7 +81,7 @@ func (w *Workbook) RemoveRows(sheet string, row, n int) error {
 	if st.maxRow >= row {
 		st.maxRow -= min(n, st.maxRow-row+1)
 	}
-	return nil
+	return w.shiftComments(sheet, true, row, -n)
 }
 
 // InsertCols inserts n empty columns before col (1-based).
@@ -112,7 +113,8 @@ func (w *Workbook) InsertCols(sheet string, col, n int) error {
 	if st.maxCol >= col {
 		st.maxCol += n
 	}
-	return nil
+	st.shiftAutoSize(col, n)
+	return w.shiftComments(sheet, false, col, n)
 }
 
 // RemoveCols deletes n columns starting at col (1-based).
@@ -146,7 +148,8 @@ func (w *Workbook) RemoveCols(sheet string, col, n int) error {
 	if st.maxCol >= col {
 		st.maxCol -= min(n, st.maxCol-col+1)
 	}
-	return nil
+	st.shiftAutoSize(col, -n)
+	return w.shiftComments(sheet, false, col, -n)
 }
 
 // MoveSheetTo places a sheet at a 0-based workbook position.
@@ -210,6 +213,7 @@ func (w *Workbook) CopySheetTo(from, newName string) (int, error) {
 	}
 	w.sheets[newName] = &sheetState{
 		maxRow: src.maxRow, maxCol: src.maxCol, dimsKnown: src.dimsKnown,
+		autoCols: maps.Clone(src.autoCols),
 	}
 	// excelize copies the worksheet's extLst, so the copy holds every
 	// sparkline its source has right now: the file's and the ones added since.

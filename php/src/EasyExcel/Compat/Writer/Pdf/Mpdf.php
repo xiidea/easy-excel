@@ -16,12 +16,15 @@ class Mpdf extends Pdf
     /**
      * The external writer.
      *
-     * Returns `object` rather than the concrete class so the hook stays
-     * usable when the library is absent — a subclass may inject a double.
+     * No native return type: PHP would have to load the library's class to
+     * check a subclass that declares it (upstream's signature), which is
+     * fatal when the library is not installed.
      *
      * @param mixed[] $config
+     *
+     * @return object
      */
-    protected function createExternalWriterInstance(array $config): object
+    protected function createExternalWriterInstance(array $config)
     {
         if (!\class_exists(\Mpdf\Mpdf::class)) {
             throw new Exception('mpdf/mpdf is required for the Mpdf writer; run composer require mpdf/mpdf');

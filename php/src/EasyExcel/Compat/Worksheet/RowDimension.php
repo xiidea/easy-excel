@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EasyExcel\Compat\Worksheet;
 
+use EasyExcel\Compat\Helper\Dimension;
 use EasyExcel\Native;
 
 /**
@@ -24,8 +25,11 @@ class RowDimension
         return $this->rowIndex;
     }
 
-    public function setRowHeight(float|int $height): static
+    public function setRowHeight(float|int $height, ?string $unitOfMeasure = null): static
     {
+        if ($unitOfMeasure !== null && $height >= 0) {
+            $height = (new Dimension($height . $unitOfMeasure))->height();
+        }
         $this->height = (float) $height;
         if (null === $this->rowIndex) {
             Native::setDefaultRowHeight(
@@ -45,8 +49,10 @@ class RowDimension
         return $this;
     }
 
-    public function getRowHeight(): float
+    public function getRowHeight(?string $unitOfMeasure = null): float
     {
-        return $this->height;
+        return $unitOfMeasure === null || $this->height < 0
+            ? $this->height
+            : (new Dimension($this->height . Dimension::UOM_POINTS))->toUnit($unitOfMeasure);
     }
 }

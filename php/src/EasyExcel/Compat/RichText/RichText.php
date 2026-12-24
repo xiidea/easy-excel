@@ -11,7 +11,7 @@ namespace EasyExcel\Compat\RichText;
  */
 class RichText
 {
-    /** @var list<Run> */
+    /** @var list<TextElement> */
     private array $runs = [];
 
     private ?\Closure $onChange = null;
@@ -41,7 +41,7 @@ class RichText
         return $this->append($text);
     }
 
-    public function addText(Run $run): static
+    public function addText(TextElement $run): static
     {
         $this->runs[] = $run;
         ($this->onChange)?->__invoke($this->getPlainText());
@@ -51,7 +51,7 @@ class RichText
 
     public function getPlainText(): string
     {
-        return \implode('', \array_map(static fn (Run $r): string => $r->getText(), $this->runs));
+        return \implode('', \array_map(static fn (TextElement $r): string => $r->getText(), $this->runs));
     }
 
     public function __toString(): string
@@ -59,7 +59,7 @@ class RichText
         return $this->getPlainText();
     }
 
-    /** @return list<Run> */
+    /** @return list<TextElement> */
     public function getRichTextElements(): array
     {
         return $this->runs;
@@ -68,7 +68,7 @@ class RichText
     /** @internal @return list<array{text: string, font?: array<string, mixed>}> */
     public function toRunSpecs(): array
     {
-        return \array_map(static fn (Run $r): array => $r->toRunSpec(), $this->runs);
+        return \array_map(static fn (TextElement $r): array => $r->toRunSpec(), $this->runs);
     }
 
     private function append(string $text): Run
