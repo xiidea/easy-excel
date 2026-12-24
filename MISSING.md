@@ -48,6 +48,9 @@ Not exercised by either audited app, so unprioritised rather than refused:
 
 - Auto-filter **column rule** introspection (range getter landed in 4.2)
 - `removeConditionalStyles`
+- `Worksheet\PivotTable\PivotDataField` (PhpSpreadsheet 5.13) and the
+  `PivotTable` methods that take or return it; `PivotTableBuilder::addDataField`
+  is supported
 - `clone $sheet` / `Spreadsheet::addExternalSheet` (use
   `Spreadsheet::copySheet` instead)
 - Vertical/horizontal borders (conditional-formatting-only border sides)
