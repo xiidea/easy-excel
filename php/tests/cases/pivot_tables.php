@@ -547,9 +547,9 @@ return [
         $main = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
         (new PivotTableReader($ws, pivotXml("<pivotTableDefinition $main name=\"Two\">"
             . '<pivotFields><pivotField dataField="1"/></pivotFields><dataFields><dataField name="Total" fld="0"/>'
-            . '<dataField name="Mean" fld="0" subtotal="average"/></dataFields></pivotTableDefinition>')))->load();
+            . '<dataField name="Mean" fld="0" subtotal="average"/><dataField name="No column"/></dataFields></pivotTableDefinition>')))->load();
         $t = $ws->getPivotTableByName('Two');
-        T::same([[0, '', 'sum', 'Total'], [0, '', 'average', 'Mean']], pivotDataFieldRows($t));
+        T::same([[0, '', 'sum', 'Total'], [0, '', 'average', 'Mean']], pivotDataFieldRows($t), 'an entry without a column is skipped');
         T::same('sum', $t->getDataFields()[0]->getSubtotal(), 'the field itself carries the first aggregation');
         T::same('Total', $t->getDataFields()[0]->getDataFieldCaption());
     },
