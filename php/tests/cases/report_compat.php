@@ -241,6 +241,84 @@ return [
         T::same([], $ws->getConditionalStylesCollection(), 'cleared');
     },
 
+    'report: a registered reader is used, and anything else is refused' => function (): void {
+        $readers = new ReflectionProperty(IOFactory::class, 'readers');
+        $before = $readers->getValue();
+        try {
+            IOFactory::registerReader('Tsv', \EasyExcel\Compat\Reader\Csv::class);
+            T::ok(IOFactory::createReader('Tsv') instanceof \EasyExcel\Compat\Reader\Csv, 'added');
+            T::throws(\EasyExcel\Compat\Reader\Exception::class, static fn () => IOFactory::registerReader('X', stdClass::class));
+        } finally {
+            $readers->setValue(null, $before);
+        }
+    },
+
+    'report: a text element can be changed, and hashes by its text' => function (): void {
+        $e = new TextElement('a');
+        $before = $e->getHashCode();
+        T::same('b', $e->setText('b')->getText());
+        T::ok($e->getHashCode() !== $before, 'other text, other hash');
+        T::same($before, $e->setText('a')->getHashCode(), 'same text, same hash');
+    },
+
+    'report: a dimension keeps bare numbers and converts units' => function (): void {
+        $of = static fn (string $s): array => [
+            (new \EasyExcel\Compat\Helper\Dimension($s))->width(),
+            (new \EasyExcel\Compat\Helper\Dimension($s))->height(),
+        ];
+        T::same([12.0, 12.0], $of('12'), 'no unit');
+        T::same([13.7109, 72.0], $of('96px'), 'absolute');
+        T::same([2.3419, 2.3419], $of('2em'), 'relative units are column-width units');
+    },
+
+    'report: a cell iterator steps back over missing cells' => function (): void {
+        $ws = (new Spreadsheet())->getActiveSheet();
+        $ws->fromArray([['a', null, 'c']]);
+        $it = $ws->getRowIterator(1)->current()->getCellIterator();
+        $it->setIterateOnlyExistingCells(true);
+        $it->next();
+        T::same('C', $it->key());
+        $it->prev();
+        T::same('A', $it->key(), 'B is skipped');
+        $it->prev();
+        T::ok(!$it->valid(), 'before the first cell');
+    },
+
+    'report: styles and drawings follow inserted and removed columns' => function (): void {
+        $ws = (new Spreadsheet())->getActiveSheet();
+        $ws->getStyle('B1')->getFont()->setBold(true);
+        $ws->getStyle('D3')->getFont()->setBold(true);
+        $d = (new Drawing())->setPath('missing.png', false)->setCoordinates('B2')->setCoordinates2('D5');
+        T::ok($d->getResizeProportional(), 'on by default');
+        $d->setWorksheet($ws);
+        T::ok(!$d->isChanged(), 'a picture without a readable file compares by its path');
+        T::same('D', $ws->getHighestColumn(2), 'B is not styled down to row 2');
+        $ws->insertNewColumnBeforeByIndex(1, 2);
+        T::same('F', $ws->getHighestColumn());
+        T::same(['D2', 'F5'], [$d->getCoordinates(), $d->getCoordinates2()]);
+        $ws->removeColumn('F');
+        T::same('D', $ws->getHighestColumn(), 'a removed column takes its style along');
+        T::same(['D2', 'F5'], [$d->getCoordinates(), $d->getCoordinates2()], 'a corner in a removed column stays');
+    },
+
+    'report: a comment is addressable by an index pair' => function (): void {
+        $ws = (new Spreadsheet())->getActiveSheet();
+        $ws->getComment([2, 3])->getText()->createTextRun('x');
+        T::same(['B3'], \array_keys($ws->getComments()));
+    },
+
+    'report: malformed coordinates and ranges match no conditional style' => function (): void {
+        $ws = (new Spreadsheet())->getActiveSheet();
+        $find = (new ReflectionMethod($ws, 'rangeContaining'))->invoke(...);
+        T::same(null, $find($ws, 'A1:B2', ['A1:C9' => []]), 'a range is not a cell');
+        T::same('A:A B2:C3', $find($ws, 'B2', ['A:A B2:C3' => []]), 'an unbounded part is passed over');
+    },
+
+    'report: an unusable temporary directory is reported' => function (): void {
+        $make = new ReflectionMethod(\EasyExcel\Compat\Worksheet\Worksheet::class, 'makeImageDir');
+        T::throws(\EasyExcel\Compat\Exception::class, static fn () => $make->invoke(null, __DIR__ . '/no-such-directory'));
+    },
+
     'report: a PDF driver subclass loads without its library installed' => function (): void {
         $code = '\putenv("EASY_EXCEL_ALIAS=off");'
             . '\spl_autoload_register(static function (string $c): void { $f = ' . \var_export(__DIR__ . '/../../src/', true)

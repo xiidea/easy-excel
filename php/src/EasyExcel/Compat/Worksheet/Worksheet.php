@@ -162,6 +162,16 @@ class Worksheet
         $this->memoryDrawings[] = $drawing;
     }
 
+    private static function makeImageDir(string $parent): string
+    {
+        $dir = $parent . '/eexcel-img-' . \bin2hex(\random_bytes(8));
+        if (!@\mkdir($dir, 0700)) {
+            throw new Exception("Could not create temporary directory $dir");
+        }
+
+        return $dir;
+    }
+
     /** @internal must run before a drawing is added, or it would be listed twice */
     public function loadDrawings(): void
     {
@@ -175,11 +185,7 @@ class Worksheet
         $loaded = [];
         foreach (Native::getImages($this->workbookHandle(), $this->title) as $i => $image) {
             if ($this->imageDir === null) {
-                $dir = \sys_get_temp_dir() . '/eexcel-img-' . \bin2hex(\random_bytes(8));
-                if (!\mkdir($dir, 0700)) {
-                    throw new Exception("Could not create temporary directory $dir");
-                }
-                $this->imageDir = $dir;
+                $this->imageDir = self::makeImageDir(\sys_get_temp_dir());
             }
             $path = $this->imageDir . '/image' . ($i + 1) . $image['extension'];
             \file_put_contents($path, \base64_decode($image['data']));

@@ -519,6 +519,51 @@ check($multi13 !== null && $multi13->getRowFields()[0]->getName() === 'Region'
 $r13b->disconnectWorksheets();
 @\unlink($w13b);
 
+// --- report API: comments, images, cell inspection, auto-size off ---------------
+$s14 = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+$ws14 = $s14->getActiveSheet();
+$ws14->setCellValue('A1', 'a value wide enough to matter');
+$ws14->getColumnDimension('A')->setWidth(12);
+$ws14->getColumnDimension('A')->setAutoSize(true);
+$ws14->getColumnDimension('A')->setAutoSize(false);
+$ws14->getComment('B2')->getText()->createTextRun('keep');
+$ws14->getComment('B3')->getText()->createTextRun('drop');
+$ws14->removeComment('B3');
+$png14 = \sys_get_temp_dir() . '/smoke-logo.png';
+\file_put_contents($png14, \base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='));
+(new \PhpOffice\PhpSpreadsheet\Worksheet\Drawing())->setPath($png14)->setName('Logo')->setCoordinates('C3')->setWorksheet($ws14);
+check($ws14->cellExists('A1') && !$ws14->cellExists('Z9'), 'cellExists sees only cells with content');
+$w14 = \sys_get_temp_dir() . '/smoke-report.xlsx';
+\PhpOffice\PhpSpreadsheet\IOFactory::createWriter($s14, 'Xlsx')->save($w14);
+$s14->disconnectWorksheets();
+
+$r14 = \PhpOffice\PhpSpreadsheet\IOFactory::load($w14);
+$ws14 = $r14->getActiveSheet();
+$xml14 = (string) \file_get_contents('zip://' . $w14 . '#xl/worksheets/sheet1.xml');
+check(\preg_match('/<col [^>]*width="12"/', $xml14) === 1, 'auto-size switched off keeps the set width');
+check(\array_keys($ws14->getComments()) === ['B2']
+    && $ws14->getComment('B2')->getText()->getPlainText() === 'keep', 'comments read back, the removed one is gone');
+$logo14 = $ws14->getDrawingCollection()[0] ?? null;
+check($logo14 !== null && $logo14->getName() === 'Logo' && $logo14->getCoordinates() === 'C3'
+    && \md5_file($logo14->getPath()) === \md5_file($png14), 'a loaded picture reads back intact');
+$logo14->setDescription('changed');
+\PhpOffice\PhpSpreadsheet\IOFactory::createWriter($r14, 'Xlsx')->save($w14);
+$r14->disconnectWorksheets();
+$r14 = \PhpOffice\PhpSpreadsheet\IOFactory::load($w14);
+$again14 = $r14->getActiveSheet()->getDrawingCollection();
+check(\count($again14) === 1 && $again14[0]->getDescription() === 'changed', 'a changed picture replaces the old one');
+$r14->disconnectWorksheets();
+@\unlink($w14);
+@\unlink($png14);
+
+// a handle the extension does not know is an error, not a crash
+check(\is_string(\easy_excel_clear_col_autosize(-1, 'Worksheet', 1, 1))
+    && \is_string(\easy_excel_remove_comment(-1, 'Worksheet', 'A1'))
+    && \is_string(\easy_excel_remove_images(-1, 'Worksheet', 'A1'))
+    && \is_string(\easy_excel_get_comments(-1, 'Worksheet')[1])
+    && \is_string(\easy_excel_get_images(-1, 'Worksheet')[1])
+    && \is_string(\easy_excel_cell_exists(-1, 'Worksheet', 'A1')[1]), 'an unknown handle is reported');
+
 // --- csv + load control surface ------------------------------------------------
 $s2 = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
 $s2->getActiveSheet()->fromArray([['a', '-x', 'b,c']]);
