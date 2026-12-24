@@ -18,6 +18,7 @@ use EasyExcel\Compat\Shared\Date;
 use EasyExcel\Compat\Spreadsheet;
 use EasyExcel\Compat\Style\Color;
 use EasyExcel\Compat\Style\Style;
+use EasyExcel\Compat\Worksheet\PivotTable\PivotDataField;
 use EasyExcel\Compat\Worksheet\PivotTable\PivotField;
 use EasyExcel\Compat\Worksheet\PivotTable\PivotTable;
 use EasyExcel\Compat\Worksheet\Sparkline\Sparkline;
@@ -1330,12 +1331,13 @@ class Worksheet
             'columns' => $axis($pivotTable->getColumnFields()),
             'filters' => $axis($pivotTable->getPageFields()),
             'data' => \array_map(
-                static fn (PivotField $f): array => [
-                    'field' => $f->getName(),
+                // the index is what identifies the column, as in dataField@fld
+                static fn (PivotDataField $f): array => [
+                    'field' => $cache->getCacheFieldName($f->getFieldIndex()) ?? $f->getName(),
                     'subtotal' => $f->getSubtotal() ?? PivotField::SUBTOTAL_SUM,
-                    'caption' => $f->getDataFieldCaption() ?? '',
+                    'caption' => $f->getCaption() ?? '',
                 ],
-                $pivotTable->getDataFields(),
+                $pivotTable->getDataFieldDefinitions(),
             ),
         ];
     }

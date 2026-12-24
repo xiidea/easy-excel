@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use EasyExcel\Compat\Worksheet\PivotTable\PivotCacheDefinition;
+use EasyExcel\Compat\Worksheet\PivotTable\PivotDataField;
 use EasyExcel\Compat\Worksheet\PivotTable\PivotField;
 use EasyExcel\Compat\Exception;
 use EasyExcel\Compat\Reader\Xlsx\PivotTableReader;
@@ -37,6 +38,15 @@ function pivotSave(Spreadsheet $s): void
     } finally {
         @\unlink($path);
     }
+}
+
+/** @return list<array{int, string, ?string, ?string}> index, name, subtotal and caption of each data field */
+function pivotDataFieldRows(PivotTable $t): array
+{
+    return \array_map(
+        static fn (PivotDataField $f): array => [$f->getFieldIndex(), $f->getName(), $f->getSubtotal(), $f->getCaption()],
+        $t->getDataFieldDefinitions(),
+    );
 }
 
 /** Pivot parts as excelize writes them: Region on rows, Product on columns, Amount averaged and summed. */
@@ -295,6 +305,82 @@ return [
         T::same(null, $cache->getFieldGroup('Region'));
     },
 
+    'pivot: PivotDataField carries its constructor values and setters round-trip' => function (): void {
+        $f = new PivotDataField(2, 'Amount', PivotField::SUBTOTAL_SUM, 'Total');
+        T::same([2, 'Amount', 'sum', 'Total'], [$f->getFieldIndex(), $f->getName(), $f->getSubtotal(), $f->getCaption()]);
+        T::ok($f->setName('Net')->setSubtotal(PivotField::SUBTOTAL_MAX)->setCaption(null) === $f, 'fluent');
+        T::same(['Net', 'max', null], [$f->getName(), $f->getSubtotal(), $f->getCaption()]);
+        $bare = new PivotDataField(0);
+        T::same(['', null, null], [$bare->getName(), $bare->getSubtotal(), $bare->getCaption()]);
+    },
+
+    'pivot: data field definitions derive from the fields until one is added' => function (): void {
+        $t = (new PivotTable('P'))
+            ->addField(new PivotField(0, 'Region'))
+            ->addField((new PivotField(1, 'Amount'))->setDataField(true)->setSubtotal('max')->setDataFieldCaption('Top'));
+        T::same([[1, 'Amount', 'max', 'Top']], pivotDataFieldRows($t));
+        T::ok($t->addDataFieldDefinition(new PivotDataField(1, 'Amount', 'min', 'Low')) === $t, 'fluent');
+        T::same([[1, 'Amount', 'min', 'Low']], pivotDataFieldRows($t), 'an explicit list replaces the derived one');
+    },
+
+    'pivot: builder keeps every aggregation of one column, in request order' => function (): void {
+        $s = pivotSalesWorkbook();
+        $t = (new PivotTableBuilder($s->getSheetByName('Data'), 'A1:C5'))
+            ->addRowField('Region')
+            ->addDataField('Amount', PivotField::SUBTOTAL_SUM)
+            ->addDataField('Product', PivotField::SUBTOTAL_COUNT)
+            ->addDataField('Amount', PivotField::SUBTOTAL_AVERAGE, 'Mean')
+            ->build($s->getSheetByName('Report'), 'A3', 'Sales');
+        T::same([
+            [2, 'Amount', 'sum', 'Sum of Amount'],
+            [1, 'Product', 'count', 'Count of Product'],
+            [2, 'Amount', 'average', 'Mean'],
+        ], pivotDataFieldRows($t));
+        T::same(3, \count($t->getFields()), 'still one field per source column');
+        T::same(2, \count($t->getDataFields()));
+        T::same('sum', $t->getFields()[2]->getSubtotal(), 'the field itself carries the first aggregation');
+
+        pivotSave($s);
+        T::same([
+            ['field' => 'Amount', 'subtotal' => 'sum', 'caption' => 'Sum of Amount'],
+            ['field' => 'Product', 'subtotal' => 'count', 'caption' => 'Count of Product'],
+            ['field' => 'Amount', 'subtotal' => 'average', 'caption' => 'Mean'],
+        ], EasyExcelFake::calls('set_pivot_tables')[0][1][2][0]['data'], 'all of them reach the extension');
+    },
+
+    'pivot: a column can sit on an axis and be a value, in either order' => function (): void {
+        $s = pivotSalesWorkbook();
+        $builder = static fn (): PivotTableBuilder => new PivotTableBuilder($s->getSheetByName('Data'), 'A1:C5');
+        $report = $s->getSheetByName('Report');
+        foreach ([
+            'axis first' => $builder()->addRowField('Region')->addDataField('Region', PivotField::SUBTOTAL_COUNT),
+            'value first' => $builder()->addDataField('Region', PivotField::SUBTOTAL_COUNT)->addRowField('Region'),
+        ] as $order => $b) {
+            $t = $b->build($report, 'A3', $order);
+            T::same('Region', ($t->getRowFields()[0] ?? null)?->getName(), "$order: row kept");
+            T::same([[0, 'Region', 'count', 'Count of Region']], pivotDataFieldRows($t), "$order: value kept");
+        }
+    },
+
+    'pivot: a second axis placement replaces the first' => function (): void {
+        $s = pivotSalesWorkbook();
+        $t = (new PivotTableBuilder($s->getSheetByName('Data'), 'A1:C5'))
+            ->addRowField('Region')->addColumnField('Region')->addDataField('Amount')
+            ->build($s->getSheetByName('Report'), 'A3');
+        T::same([], $t->getRowFields());
+        T::same('Region', $t->getColumnFields()[0]->getName());
+    },
+
+    'pivot: a data field is written by its index, whatever its name' => function (): void {
+        $s = pivotSalesWorkbook();
+        (new PivotTableBuilder($s->getSheetByName('Data'), 'A1:C5'))->addDataField('Amount')
+            ->build($s->getSheetByName('Report'), 'A3')
+            ->addDataFieldDefinition(new PivotDataField(2, '', PivotField::SUBTOTAL_MIN, 'Low'));
+        pivotSave($s);
+        $data = EasyExcelFake::calls('set_pivot_tables')[0][1][2][0]['data'];
+        T::same(['field' => 'Amount', 'subtotal' => 'min', 'caption' => 'Low'], $data[1]);
+    },
+
     'pivot: builder registers the table on the target sheet' => function (): void {
         $s = pivotSalesWorkbook();
         $report = $s->getSheetByName('Report');
@@ -396,9 +482,9 @@ return [
             'location' => 'A3:A3',
             'rows' => [['field' => 'Region']],
             'columns' => [['field' => 'Product']],
-            'filters' => [],
+            'filters' => [['field' => 'Amount']],
             'data' => [['field' => 'Amount', 'subtotal' => 'average', 'caption' => 'Average of Amount']],
-        ]], $calls[0][1][2], 'placing Amount as a value overrides its page placement, like upstream');
+        ]], $calls[0][1][2], 'Amount is a page field and a value at once, like upstream 5.13');
     },
 
     'pivot: every save resends the full set, and clearing it sends an empty list' => function (): void {
@@ -453,7 +539,19 @@ return [
         T::same(1, \count($amount), 'a dataField pointing at a missing field is ignored');
         T::same('Amount', $amount[0]->getName());
         T::same('average', $amount[0]->getSubtotal());
-        T::same(null, $amount[0]->getDataFieldCaption(), 'upstream does not read the caption');
+        T::same('Average of Amount', $amount[0]->getDataFieldCaption());
+    },
+
+    'pivot: reader keeps every aggregation of one column' => function (): void {
+        $ws = (new Spreadsheet())->getActiveSheet();
+        $main = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
+        (new PivotTableReader($ws, pivotXml("<pivotTableDefinition $main name=\"Two\">"
+            . '<pivotFields><pivotField dataField="1"/></pivotFields><dataFields><dataField name="Total" fld="0"/>'
+            . '<dataField name="Mean" fld="0" subtotal="average"/></dataFields></pivotTableDefinition>')))->load();
+        $t = $ws->getPivotTableByName('Two');
+        T::same([[0, '', 'sum', 'Total'], [0, '', 'average', 'Mean']], pivotDataFieldRows($t));
+        T::same('sum', $t->getDataFields()[0]->getSubtotal(), 'the field itself carries the first aggregation');
+        T::same('Total', $t->getDataFields()[0]->getDataFieldCaption());
     },
 
     'pivot: reader works without a cache definition' => function (): void {

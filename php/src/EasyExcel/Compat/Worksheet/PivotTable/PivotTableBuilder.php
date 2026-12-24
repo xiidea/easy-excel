@@ -39,8 +39,11 @@ class PivotTableBuilder
      */
     private readonly array $fieldAliases;
 
-    /** @var array<string, array{axis: string, subtotal: ?string, caption: ?string}> */
-    private array $placements = [];
+    /** @var array<string, string> field name => its one row / column / page axis */
+    private array $axes = [];
+
+    /** @var list<array{field: string, subtotal: string, caption: string}> in request order; a field may repeat */
+    private array $values = [];
 
     /** @var array<string, PivotFieldGroup> */
     private array $groups = [];
@@ -54,18 +57,18 @@ class PivotTableBuilder
 
     public function addRowField(string $fieldName): self
     {
-        return $this->place($fieldName, PivotField::AXIS_ROW, null, null);
+        return $this->place($fieldName, PivotField::AXIS_ROW);
     }
 
     public function addColumnField(string $fieldName): self
     {
-        return $this->place($fieldName, PivotField::AXIS_COLUMN, null, null);
+        return $this->place($fieldName, PivotField::AXIS_COLUMN);
     }
 
     /** Places a field on the report-filter axis. */
     public function addPageField(string $fieldName): self
     {
-        return $this->place($fieldName, PivotField::AXIS_PAGE, null, null);
+        return $this->place($fieldName, PivotField::AXIS_PAGE);
     }
 
     /** Stored on the cache definition but not written (COMPAT.md divergence 33). */
@@ -90,10 +93,22 @@ class PivotTableBuilder
         return $this;
     }
 
-    /** @param string $subtotal one of the PivotField::SUBTOTAL_* constants */
+    /**
+     * Adds a value. A field may be added more than once with different
+     * aggregations, and may also sit on an axis.
+     *
+     * @param string $subtotal one of the PivotField::SUBTOTAL_* constants
+     */
     public function addDataField(string $fieldName, string $subtotal = PivotField::SUBTOTAL_SUM, ?string $caption = null): self
     {
-        return $this->place($fieldName, PivotField::AXIS_VALUES, $subtotal, $caption);
+        $fieldName = $this->resolveField($fieldName);
+        $this->values[] = [
+            'field' => $fieldName,
+            'subtotal' => $subtotal,
+            'caption' => $caption ?? self::defaultCaption($subtotal, $fieldName),
+        ];
+
+        return $this;
     }
 
     /** @param string $targetCell top-left cell of the pivot table, e.g. "A3" */
@@ -123,25 +138,24 @@ class PivotTableBuilder
             ->setLocation("$targetCell:$targetCell");
 
         foreach ($this->fieldNames as $index => $fieldName) {
-            $field = new PivotField($index, $fieldName);
-            $placement = $this->placements[$fieldName] ?? null;
-            if ($placement !== null && $placement['axis'] === PivotField::AXIS_VALUES) {
-                $field->setDataField(true)
-                    ->setSubtotal($placement['subtotal'])
-                    ->setDataFieldCaption($placement['caption'] ?? self::defaultCaption($placement['subtotal'], $fieldName));
-            } elseif ($placement !== null) {
-                $field->setAxis($placement['axis']);
-            }
-            $pivotTable->addField($field);
+            $pivotTable->addField(
+                (new PivotField($index, $fieldName))->setAxis($this->axes[$fieldName] ?? PivotField::AXIS_NONE),
+            );
+        }
+        foreach ($this->values as ['field' => $fieldName, 'subtotal' => $subtotal, 'caption' => $caption]) {
+            $index = (int) \array_search($fieldName, $this->fieldNames, true);
+            $pivotTable->getFields()[$index]->addAggregation($subtotal, $caption);
+            $pivotTable->addDataFieldDefinition(new PivotDataField($index, $fieldName, $subtotal, $caption));
         }
         $targetWorksheet->addPivotTable($pivotTable);
 
         return $pivotTable;
     }
 
-    private function place(string $fieldName, string $axis, ?string $subtotal, ?string $caption): self
+    /** A field sits on at most one axis, so a later placement replaces an earlier one. */
+    private function place(string $fieldName, string $axis): self
     {
-        $this->placements[$this->resolveField($fieldName)] = ['axis' => $axis, 'subtotal' => $subtotal, 'caption' => $caption];
+        $this->axes[$this->resolveField($fieldName)] = $axis;
 
         return $this;
     }
@@ -176,13 +190,9 @@ class PivotTableBuilder
 
     private function assertHasDataField(): void
     {
-        foreach ($this->placements as $placement) {
-            if ($placement['axis'] === PivotField::AXIS_VALUES) {
-                return;
-            }
+        if ($this->values === []) {
+            throw new Exception('A pivot table requires at least one data (value) field');
         }
-
-        throw new Exception('A pivot table requires at least one data (value) field');
     }
 
     /** @return array{list<string>, array<string, string>} field names and raw-value aliases */
@@ -237,7 +247,7 @@ class PivotTableBuilder
         );
     }
 
-    private static function defaultCaption(?string $subtotal, string $fieldName): string
+    private static function defaultCaption(string $subtotal, string $fieldName): string
     {
         $label = match ($subtotal) {
             PivotField::SUBTOTAL_COUNT, PivotField::SUBTOTAL_COUNT_NUMS => 'Count',

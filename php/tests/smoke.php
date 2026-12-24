@@ -495,6 +495,30 @@ check($keptOne13, 're-saving a loaded file keeps its pivot table once');
 $r13->disconnectWorksheets();
 @\unlink($w13);
 
+// one column aggregated twice, and one both on the row axis and counted (5.13)
+$s13b = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+$data13b = $s13b->getActiveSheet()->setTitle('Data');
+$data13b->fromArray([['Region', 'Amount'], ['North', 10], ['South', 20], ['North', 40]]);
+(new \PhpOffice\PhpSpreadsheet\Worksheet\PivotTable\PivotTableBuilder($data13b, 'A1:B4'))
+    ->addDataField('Region', 'count')
+    ->addRowField('Region')
+    ->addDataField('Amount', 'sum')
+    ->addDataField('Amount', 'average', 'Mean')
+    ->build($s13b->createSheet()->setTitle('Report'), 'A3', 'Multi');
+$w13b = \sys_get_temp_dir() . '/smoke-pivot-multi.xlsx';
+\PhpOffice\PhpSpreadsheet\IOFactory::createWriter($s13b, 'Xlsx')->save($w13b);
+$s13b->disconnectWorksheets();
+$r13b = \PhpOffice\PhpSpreadsheet\IOFactory::load($w13b);
+$multi13 = $r13b->getSheetByName('Report')->getPivotTableByName('Multi');
+check($multi13 !== null && $multi13->getRowFields()[0]->getName() === 'Region'
+    && \array_map(
+        static fn (\PhpOffice\PhpSpreadsheet\Worksheet\PivotTable\PivotDataField $f): array => [$f->getName(), $f->getSubtotal(), $f->getCaption()],
+        $multi13->getDataFieldDefinitions(),
+    ) === [['Region', 'count', 'Count of Region'], ['Amount', 'sum', 'Sum of Amount'], ['Amount', 'average', 'Mean']],
+    'every aggregation of a repeated pivot column survives a save and load');
+$r13b->disconnectWorksheets();
+@\unlink($w13b);
+
 // --- csv + load control surface ------------------------------------------------
 $s2 = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
 $s2->getActiveSheet()->fromArray([['a', '-x', 'b,c']]);

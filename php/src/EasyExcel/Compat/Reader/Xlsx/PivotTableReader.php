@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EasyExcel\Compat\Reader\Xlsx;
 
 use EasyExcel\Compat\Worksheet\PivotTable\PivotCacheDefinition;
+use EasyExcel\Compat\Worksheet\PivotTable\PivotDataField;
 use EasyExcel\Compat\Worksheet\PivotTable\PivotField;
 use EasyExcel\Compat\Worksheet\PivotTable\PivotTable;
 use EasyExcel\Compat\Worksheet\Worksheet;
@@ -89,9 +90,16 @@ class PivotTableReader
         }
         foreach ($this->pivotTableXml->dataFields->dataField as $dataFieldXml) {
             $dataAttrs = $dataFieldXml->attributes();
-            $field = isset($dataAttrs['fld']) ? ($fields[(int) $dataAttrs['fld']] ?? null) : null;
+            if (!isset($dataAttrs['fld'])) {
+                continue;
+            }
+            $index = (int) $dataAttrs['fld'];
+            $field = $fields[$index] ?? null;
             // sum is the OOXML default when the attribute is absent
-            $field?->setDataField(true)->setSubtotal(isset($dataAttrs['subtotal']) ? (string) $dataAttrs['subtotal'] : 'sum');
+            $subtotal = isset($dataAttrs['subtotal']) ? (string) $dataAttrs['subtotal'] : PivotField::SUBTOTAL_SUM;
+            $caption = isset($dataAttrs['name']) ? (string) $dataAttrs['name'] : null;
+            $field?->addAggregation($subtotal, $caption);
+            $pivotTable->addDataFieldDefinition(new PivotDataField($index, $field?->getName() ?? '', $subtotal, $caption));
         }
     }
 }

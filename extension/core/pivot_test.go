@@ -95,6 +95,48 @@ func TestSetPivotTablesAcrossStreamedSheets(t *testing.T) {
 
 // PhpSpreadsheet regenerates pivots on every save: a second save replaces
 // the set written by the first, and an empty list removes them.
+// One column may be a row field and carry several aggregations at once.
+func TestSetPivotTablesRepeatsAColumn(t *testing.T) {
+	w, err := New(testEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if err := w.RenameSheet("Worksheet", "Data"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.AddSheet("Report"); err != nil {
+		t.Fatal(err)
+	}
+	writeSales(t, w, "Data")
+	spec := `[{"name":"Multi","sourceSheet":"Data","sourceRange":"A1:C4","location":"A3:A3",
+		"rows":[{"field":"Region"}],"data":[
+		{"field":"Region","subtotal":"count","caption":"Rows"},
+		{"field":"Amount","subtotal":"sum","caption":"Total"},
+		{"field":"Amount","subtotal":"average","caption":"Mean"}]}]`
+	if err := w.SetPivotTables("Report", spec); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "multi.xlsx")
+	if err := w.SaveXlsx(path, ""); err != nil {
+		t.Fatal(err)
+	}
+	pts, err := reopen(t, path).GetPivotTables("Report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pts) != 1 || len(pts[0].Rows) != 1 || pts[0].Rows[0].Data != "Region" {
+		t.Fatalf("row field lost: %+v", pts)
+	}
+	var got []string
+	for _, f := range pts[0].Data {
+		got = append(got, f.Data+"/"+f.Subtotal+"/"+f.Name)
+	}
+	if want := "Region/Count/Rows Amount/Sum/Total Amount/Average/Mean"; strings.Join(got, " ") != want {
+		t.Fatalf("data fields = %q, want %q", strings.Join(got, " "), want)
+	}
+}
+
 func TestSetPivotTablesReplacesEarlierSave(t *testing.T) {
 	w, err := New(testEnv())
 	if err != nil {

@@ -23,6 +23,9 @@ class PivotTable implements \Stringable
     /** @var list<PivotField> in field-index order */
     private array $fields = [];
 
+    /** @var list<PivotDataField> explicit values, in order; empty means derive them from $fields */
+    private array $dataFieldDefinitions = [];
+
     /** True when built in memory (PivotTableBuilder) rather than loaded, so the save writes it. */
     private bool $generated = false;
 
@@ -126,10 +129,45 @@ class PivotTable implements \Stringable
         return $this->fieldsOnAxis(PivotField::AXIS_PAGE);
     }
 
-    /** @return list<PivotField> */
+    /**
+     * The source columns used as values, once each; getDataFieldDefinitions()
+     * has one entry per aggregation.
+     *
+     * @return list<PivotField>
+     */
     public function getDataFields(): array
     {
         return \array_values(\array_filter($this->fields, static fn (PivotField $f): bool => $f->isDataField()));
+    }
+
+    /**
+     * One entry per aggregation, in order. Derived from the value fields until
+     * a definition is added explicitly.
+     *
+     * @return list<PivotDataField>
+     */
+    public function getDataFieldDefinitions(): array
+    {
+        if ($this->dataFieldDefinitions !== []) {
+            return $this->dataFieldDefinitions;
+        }
+
+        return \array_map(
+            static fn (PivotField $f): PivotDataField => new PivotDataField(
+                $f->getIndex(),
+                $f->getName(),
+                $f->getSubtotal(),
+                $f->getDataFieldCaption(),
+            ),
+            $this->getDataFields(),
+        );
+    }
+
+    public function addDataFieldDefinition(PivotDataField $dataField): self
+    {
+        $this->dataFieldDefinitions[] = $dataField;
+
+        return $this;
     }
 
     public function __toString(): string

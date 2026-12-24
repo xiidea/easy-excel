@@ -392,7 +392,6 @@
     "PhpOffice\\PhpSpreadsheet\\Worksheet\\Iterator",
     "PhpOffice\\PhpSpreadsheet\\Worksheet\\PageBreak",
     "PhpOffice\\PhpSpreadsheet\\Worksheet\\Pane",
-    "PhpOffice\\PhpSpreadsheet\\Worksheet\\PivotTable\\PivotDataField",
     "PhpOffice\\PhpSpreadsheet\\Worksheet\\ProtectedRange",
     "PhpOffice\\PhpSpreadsheet\\Worksheet\\Table",
     "PhpOffice\\PhpSpreadsheet\\Worksheet\\Table\\Column",
