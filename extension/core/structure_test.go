@@ -286,9 +286,9 @@ func TestDeferredOpsApplyAtSave(t *testing.T) {
 	if len(comments) != 1 || comments[0].Author != "QA" || !strings.Contains(commentText(comments[0]), "verified") {
 		t.Errorf("comment wrong: %+v", comments)
 	}
-	// col A's widest value is "a" (1 rune) → approximated width 1+2
-	if width, _ := f.GetColWidth("Worksheet", "A"); width != 3 {
-		t.Errorf("autosize width = %v, want 3", width)
+	// col A's widest value is "a" (8 px) plus one "n" of padding: 16 px
+	if width, _ := f.GetColWidth("Worksheet", "A"); width != 2.285 {
+		t.Errorf("autosize width = %v, want 2.285", width)
 	}
 	layout, err := f.GetPageLayout("Worksheet")
 	if err != nil {
@@ -537,9 +537,9 @@ func TestAutoSizeSkipsMergedCells(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := reopen(t, path)
-	// widest non-merged value is "abcdef" (6 runes) → width 8
-	if width, _ := f.GetColWidth("Worksheet", "A"); width != 8 {
-		t.Errorf("col A width = %v, want 8 (merged title must be skipped)", width)
+	// widest non-merged value is "abcdef" (49 px) plus one "n" of padding: 57 px
+	if width, _ := f.GetColWidth("Worksheet", "A"); width != 8.141 {
+		t.Errorf("col A width = %v, want 8.141 (merged title must be skipped)", width)
 	}
 }
 

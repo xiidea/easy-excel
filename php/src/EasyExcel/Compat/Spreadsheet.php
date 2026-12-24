@@ -36,11 +36,20 @@ class Spreadsheet
         $s = (new \ReflectionClass(static::class))->newInstanceWithoutConstructor();
         $s->handle = $handle;
         $s->connected = true;
+        $s->loaded = true;
         foreach (Native::sheets($handle) as $name) {
             $s->worksheets[] = new Worksheet($s, $name);
         }
 
         return $s;
+    }
+
+    private bool $loaded = false;
+
+    /** @internal whether the workbook came from a file */
+    public function isLoaded(): bool
+    {
+        return $this->loaded;
     }
 
     /** @internal */
@@ -188,6 +197,7 @@ class Spreadsheet
         $ws = $this->getSheet($sheetIndex);
         $ws->flush();
         Native::deleteSheet($this->getHandle(), $ws->getTitle());
+        $ws->discardExtractedImages();
         \array_splice($this->worksheets, $sheetIndex, 1);
     }
 
@@ -237,6 +247,31 @@ class Spreadsheet
         return $out;
     }
 
+    /** @var list<array<string, mixed>> cell styles handed out by index; 0 is the default */
+    private array $cellXfs = [[]];
+
+    /** @internal @param array<string, mixed> $spec */
+    public function registerCellXf(array $spec): int
+    {
+        $index = \array_search($spec, $this->cellXfs, true);
+        if ($index === false) {
+            $this->cellXfs[] = $spec;
+            $index = \count($this->cellXfs) - 1;
+        }
+
+        return (int) $index;
+    }
+
+    /** A style by the index Cell::getXfIndex() returned. */
+    public function getCellXfByIndex(int $cellStyleIndex): Style\Style
+    {
+        if (!isset($this->cellXfs[$cellStyleIndex])) {
+            throw new Exception("There is no cell style with index $cellStyleIndex");
+        }
+
+        return Style\Style::fromSpec($this->cellXfs[$cellStyleIndex]);
+    }
+
     private ?Reader\IReadFilter $readFilter = null;
 
     /** @internal set by Reader\Xlsx; consulted by Worksheet reads */
@@ -281,6 +316,9 @@ class Spreadsheet
     {
         if ($this->connected) {
             $this->connected = false;
+            foreach ($this->worksheets as $ws) {
+                $ws->discardExtractedImages();
+            }
             Native::close($this->handle);
         }
     }

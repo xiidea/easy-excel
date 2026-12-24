@@ -46,6 +46,15 @@ class Style
         return new self(null, '');
     }
 
+    /** @internal @param array<string, mixed> $spec */
+    public static function fromSpec(array $spec): self
+    {
+        $style = self::detached();
+        $style->collected = $spec;
+
+        return $style;
+    }
+
     /** @internal the workbook-default style behind Spreadsheet::getDefaultStyle() */
     public static function defaultFor(\EasyExcel\Compat\Spreadsheet $spreadsheet): self
     {
@@ -160,8 +169,7 @@ class Style
     }
 
     /**
-     * Rules previously set on this exact range **in this session** (loaded
-     * files are not introspected — COMPAT.md).
+     * Rules set on this range, or on a range containing this cell.
      *
      * @return list<Conditional>
      */
@@ -170,17 +178,7 @@ class Style
         if ($this->worksheet === null) {
             return [];
         }
-        $session = $this->worksheet->recallConditionalStyles($this->range);
-        if ($session !== []) {
-            return $session;
-        }
-        // loaded files: hydrate from the native conditional formats
-        $all = Native::getConditionals(
-            $this->worksheet->getParent()->getHandle(),
-            $this->worksheet->getTitle(),
-        );
-
-        return \array_map(Conditional::fromSpec(...), $all[$this->range] ?? []);
+        return $this->worksheet->getConditionalStyles($this->range);
     }
 
     /** @param array<string, mixed> $styleArray PhpSpreadsheet's nested style array */
@@ -220,6 +218,7 @@ class Style
 
             return;
         }
+        $this->worksheet->touchRange($this->range);
         Native::applyStyle(
             $this->worksheet->getParent()->getHandle(),
             $this->worksheet->getTitle(),

@@ -66,7 +66,8 @@ type sheetState struct {
 	prePanes   *excelize.Panes
 	preMerges  [][2]string
 	pending    []pendingOp
-	preDefault bool // workbook default style awaits the StreamWriter
+	autoCols   map[int]bool // columns fitted at save (autosize.go)
+	preDefault bool         // workbook default style awaits the StreamWriter
 }
 
 // Workbook wraps one excelize file plus per-sheet streaming state.
@@ -1166,6 +1167,9 @@ func (w *Workbook) settleForSave(allowPatch bool) error {
 		if err := w.ensureRandomAll(); err != nil {
 			return err
 		}
+	}
+	if err := w.applyAutoSizes(); err != nil {
+		return err
 	}
 	if err := w.flushStreams(); err != nil {
 		return err

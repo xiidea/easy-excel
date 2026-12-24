@@ -1,11 +1,13 @@
 package core
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
-	"sort"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 
@@ -44,7 +46,6 @@ type opKind byte
 
 const (
 	opAutoFilter opKind = iota
-	opAutoSize
 	opHyperlink
 	opComment
 	opPageSetup
@@ -149,7 +150,7 @@ func (st *sheetState) random() bool {
 }
 
 func (st *sheetState) hasPendingWork() bool {
-	if len(st.preWidths) > 0 || st.prePanes != nil || len(st.preMerges) > 0 || len(st.pending) > 0 || st.preDefault {
+	if len(st.preWidths) > 0 || st.prePanes != nil || len(st.preMerges) > 0 || len(st.pending) > 0 || len(st.autoCols) > 0 || st.preDefault {
 		return true
 	}
 	for i := range st.styleLog {
@@ -215,7 +216,7 @@ func (w *Workbook) applySpecLocked(sheet string, st *sheetState, ref string, spe
 		return err
 	}
 	st.styleLog = append(st.styleLog, e)
-	return w.applyStyleEntry(sheet, st, len(st.styleLog)-1)
+	return w.applyStyleEntries(sheet, st, []int{len(st.styleLog) - 1})
 }
 
 // SetColWidth sets the width of columns c1..c2 (1-based, inclusive).
@@ -232,6 +233,7 @@ func (w *Workbook) SetColWidth(sheet string, c1, c2 int, width float64) error {
 	if c2 < c1 {
 		c1, c2 = c2, c1
 	}
+	st.setAutoSize(c1, c2, false) // a later explicit width wins
 	if !st.random() {
 		st.preWidths = append(st.preWidths, colWidthOp{c1: c1, c2: c2, width: width})
 		return nil
@@ -240,12 +242,6 @@ func (w *Workbook) SetColWidth(sheet string, c1, c2 int, width float64) error {
 		return err
 	}
 	return w.fSetColWidth(sheet, colWidthOp{c1: c1, c2: c2, width: width})
-}
-
-// SetColAutoSize marks columns for save-time width fitting (approximated by
-// character count, see COMPAT.md).
-func (w *Workbook) SetColAutoSize(sheet string, c1, c2 int) error {
-	return w.queueOp(sheet, pendingOp{kind: opAutoSize, a: c1, b: c2})
 }
 
 // SetRowHeight sets one row's height; streamed-in-order rows carry it inline.
@@ -620,6 +616,7 @@ func (w *Workbook) replaySheet(sheet string, st *sheetState) error {
 		}
 	}
 	st.preMerges = nil
+	var queued []int
 	for i := range st.styleLog {
 		e := &st.styleLog[i]
 		if e.done {
@@ -629,9 +626,10 @@ func (w *Workbook) replaySheet(sheet string, st *sheetState) error {
 			e.done = true // streamed cells carry the style already
 			continue
 		}
-		if err := w.applyStyleEntry(sheet, st, i); err != nil {
-			return err
-		}
+		queued = append(queued, i)
+	}
+	if err := w.applyStyleEntries(sheet, st, queued); err != nil {
+		return err
 	}
 	for row, h := range st.rowHeights {
 		if h.done {
@@ -652,184 +650,148 @@ func (w *Workbook) replaySheet(sheet string, st *sheetState) error {
 	return nil
 }
 
-// applyStyleEntry applies log[idx]: first its own rect with the fold of every
-// earlier containing entry, then — because one SetCellStyle per rect would
-// let a broad later style clobber narrower earlier ones (e.g. column number
-// formats followed by a sheet-wide alignment) — the intersections with every
-// earlier overlapping entry are re-applied with their own fold, restoring
-// PhpSpreadsheet's per-cell layering for the overlap regions.
-// exactStyleAreaLimit bounds the per-cell layering pass; bigger regions fall
-// back to rect-based application (approximate for cross overlaps).
-const exactStyleAreaLimit = 1 << 16
-
-func (w *Workbook) applyStyleEntry(sheet string, st *sheetState, idx int) error {
-	e := &st.styleLog[idx]
-	e.done = true
-	r1, c1, r2, c2 := e.r1, e.c1, e.r2, e.c2
-	bound := r2
-	if bound == 0 {
-		// column default for rows written later; existing cells get the
-		// exact pass below
-		if err := w.applyFoldedRect(sheet, st, idx, r1, c1, 0, c2); err != nil {
-			return err
-		}
-		bound = st.maxRow
-		if bound < r1 {
-			return nil
-		}
-	}
-	if idx < 64 && (bound-r1+1)*(c2-c1+1) <= exactStyleAreaLimit {
-		return w.applyStyleExact(sheet, st, idx, r1, c1, bound, c2)
-	}
-	return w.applyStyleRects(sheet, st, idx)
-}
-
-// applyStyleExact reproduces PhpSpreadsheet's per-cell layering for the rect:
-// each cell's style is the fold of every entry up to idx containing it.
-// Cells sharing an entry set are grouped into rectangular runs (consecutive
-// identical rows × consecutive identical column masks), so the excelize call
-// count stays proportional to the style structure, not the cell count.
-func (w *Workbook) applyStyleExact(sheet string, st *sheetState, idx, r1, c1, r2, c2 int) error {
-	width := c2 - c1 + 1
-	rowMask := func(row int, out []uint64) {
-		for i := range out {
-			out[i] = 0
-		}
-		for j := 0; j <= idx; j++ {
-			p := &st.styleLog[j]
-			if p.r1 > row || (p.r2 != 0 && p.r2 < row) {
-				continue
-			}
-			lo, hi := max(p.c1, c1), min(p.c2, c2)
-			for c := lo; c <= hi; c++ {
-				out[c-c1] |= 1 << uint(j)
-			}
-		}
-	}
-	cur := make([]uint64, width)
-	prev := make([]uint64, width)
-	groupStart := r1
-	flush := func(rowEnd int, pattern []uint64) error {
-		for s := 0; s < width; {
-			m := pattern[s]
-			t := s
-			for t+1 < width && pattern[t+1] == m {
-				t++
-			}
-			if m != 0 {
-				if err := w.applyMaskRect(sheet, st, m, groupStart, c1+s, rowEnd, c1+t); err != nil {
-					return err
-				}
-			}
-			s = t + 1
-		}
+// applyStyleEntries applies the given log entries (ascending indices) with
+// PhpSpreadsheet's per-cell layering: each cell one of them covers gets the
+// fold, in call order, of every logged entry that contains the cell.
+//
+// The set of entries covering a cell only changes where an entry starts or
+// ends, so the sheet is walked in bands of rows between those edges and, in a
+// band, in runs of columns. The cost follows the number of style calls, not
+// the number of cells.
+func (w *Workbook) applyStyleEntries(sheet string, st *sheetState, indices []int) error {
+	if len(indices) == 0 {
 		return nil
 	}
-	for row := r1; row <= r2; row++ {
-		rowMask(row, cur)
-		if row > r1 && !slicesEqual(cur, prev) {
-			if err := flush(row-1, prev); err != nil {
+	apply := make(map[int]bool, len(indices))
+	for _, i := range indices {
+		e := &st.styleLog[i]
+		e.done = true
+		apply[i] = true
+		if e.r2 == 0 {
+			// column default for rows written later; existing cells get
+			// the exact pass below
+			if err := w.applyFoldedRect(sheet, st, i, e.r1, e.c1, 0, e.c2); err != nil {
 				return err
 			}
-			groupStart = row
-		}
-		copy(prev, cur)
-	}
-	return flush(r2, prev)
-}
-
-func slicesEqual(a, b []uint64) bool {
-	for i := range a {
-		if a[i] != b[i] {
-			return false
 		}
 	}
-	return true
-}
-
-func (w *Workbook) applyMaskRect(sheet string, st *sheetState, mask uint64, r1, c1, r2, c2 int) error {
-	merged := w.foldBase()
-	for j := 0; j < 64; j++ {
-		if mask&(1<<uint(j)) != 0 {
-			merged = compat.MergeSpec(merged, st.styleLog[j].spec)
+	// the area to restyle; an unbounded entry reaches the last written row
+	r1, c1, r2, c2 := excelize.TotalRows, excelize.MaxColumns, 0, 0
+	for _, i := range indices {
+		e := &st.styleLog[i]
+		last := e.r2
+		if last == 0 {
+			last = st.maxRow
 		}
-	}
-	id, err := w.styles.specID(w.f, merged)
-	if err != nil {
-		return err
-	}
-	tl, err := excelize.CoordinatesToCellName(c1, r1)
-	if err != nil {
-		return err
-	}
-	br, err := excelize.CoordinatesToCellName(c2, r2)
-	if err != nil {
-		return err
-	}
-	return w.f.SetCellStyle(sheet, tl, br, id)
-}
-
-// applyStyleRects is the fallback for huge or >64-entry logs: the entry's
-// rect plus its pairwise intersections with earlier overlapping entries,
-// applied largest-first so nested intersections win. Cross overlaps between
-// intersections remain approximate (COMPAT.md §12).
-func (w *Workbook) applyStyleRects(sheet string, st *sheetState, idx int) error {
-	e := &st.styleLog[idx]
-	type rect struct{ r1, c1, r2, c2 int }
-	seen := map[rect]bool{}
-	rects := []rect{{e.r1, e.c1, e.r2, e.c2}}
-	seen[rects[0]] = true
-	for j := 0; j < idx; j++ {
-		p := &st.styleLog[j]
-		if p.containsRect(e.r1, e.c1, e.r2, e.c2) {
-			continue // already part of e's fold
-		}
-		r1, c1, r2, c2, ok := intersectRects(p, e)
-		if !ok {
+		if last < e.r1 {
 			continue
 		}
-		if r := (rect{r1, c1, r2, c2}); !seen[r] {
-			seen[r] = true
-			rects = append(rects, r)
-		}
+		r1, c1, r2, c2 = min(r1, e.r1), min(c1, e.c1), max(r2, last), max(c2, e.c2)
 	}
-	area := func(r rect) int {
-		if r.r2 == 0 {
-			return int(^uint(0) >> 1)
-		}
-		return (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1)
+	if r2 == 0 {
+		return nil
 	}
-	sort.SliceStable(rects, func(a, b int) bool { return area(rects[a]) > area(rects[b]) })
-	for _, r := range rects {
-		if err := w.applyFoldedRect(sheet, st, idx, r.r1, r.c1, r.r2, r.c2); err != nil {
+
+	upTo := indices[len(indices)-1]
+	starts, ends := map[int][]int{}, map[int][]int{} // row → entries
+	edges := []int{r1, r2 + 1}
+	if st.maxRow >= r1 && st.maxRow < r2 {
+		edges = append(edges, st.maxRow+1)
+	}
+	for i := 0; i <= upTo; i++ {
+		e := &st.styleLog[i]
+		last := e.r2
+		if last == 0 {
+			last = r2
+		}
+		if e.r1 > r2 || last < r1 || e.c1 > c2 || e.c2 < c1 {
+			continue
+		}
+		from, to := max(e.r1, r1), min(last, r2)+1
+		starts[from] = append(starts[from], i)
+		ends[to] = append(ends[to], i)
+		edges = append(edges, from, to)
+	}
+	slices.Sort(edges)
+	edges = slices.Compact(edges)
+
+	var active []int // entries covering the current band, ascending
+	styleIDs := map[string]int{}
+	var key, prev []byte
+	for b := 0; b+1 < len(edges); b++ {
+		top, bottom := edges[b], edges[b+1]-1
+		for _, i := range ends[top] {
+			at, _ := slices.BinarySearch(active, i)
+			active = slices.Delete(active, at, at+1)
+		}
+		for _, i := range starts[top] {
+			at, _ := slices.BinarySearch(active, i)
+			active = slices.Insert(active, at, i)
+		}
+		if len(active) == 0 {
+			continue
+		}
+		flush := func(from, to int, set []byte) error {
+			if len(set) == 0 {
+				return nil
+			}
+			id, ok := styleIDs[string(set)]
+			if !ok {
+				merged := w.foldBase()
+				for at := 0; at < len(set); at += 4 {
+					merged = compat.MergeSpec(merged, st.styleLog[binary.BigEndian.Uint32(set[at:])].spec)
+				}
+				var err error
+				if id, err = w.styles.specID(w.f, merged); err != nil {
+					return err
+				}
+				styleIDs[string(set)] = id
+			}
+			tl, err := excelize.CoordinatesToCellName(from, top)
+			if err != nil {
+				return err
+			}
+			br, err := excelize.CoordinatesToCellName(to, bottom)
+			if err != nil {
+				return err
+			}
+			return w.f.SetCellStyle(sheet, tl, br, id)
+		}
+		// entries start and end at few columns, but a report is narrow
+		// enough to look at each one
+		left := math.MaxInt
+		right := 0
+		for _, i := range active {
+			left, right = min(left, max(st.styleLog[i].c1, c1)), max(right, min(st.styleLog[i].c2, c2))
+		}
+		runStart := left
+		prev = prev[:0]
+		for col := left; col <= right; col++ {
+			key = key[:0]
+			wanted := false
+			for _, i := range active {
+				if e := &st.styleLog[i]; col >= e.c1 && col <= e.c2 {
+					key = binary.BigEndian.AppendUint32(key, uint32(i))
+					// a column entry alone creates no cells below the data
+					wanted = wanted || (apply[i] && (e.r2 != 0 || top <= st.maxRow))
+				}
+			}
+			if !wanted {
+				key = key[:0] // already styled when its entries were applied
+			}
+			if !bytes.Equal(key, prev) {
+				if err := flush(runStart, col-1, prev); err != nil {
+					return err
+				}
+				runStart = col
+				prev = append(prev[:0], key...)
+			}
+		}
+		if err := flush(runStart, right, prev); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// intersectRects returns the overlap of two entries (r2 == 0 = unbounded rows).
-func intersectRects(a, b *styleEntry) (r1, c1, r2, c2 int, ok bool) {
-	c1 = max(a.c1, b.c1)
-	c2 = min(a.c2, b.c2)
-	if c1 > c2 {
-		return 0, 0, 0, 0, false
-	}
-	r1 = max(a.r1, b.r1)
-	switch {
-	case a.r2 == 0 && b.r2 == 0:
-		r2 = 0
-	case a.r2 == 0:
-		r2 = b.r2
-	case b.r2 == 0:
-		r2 = a.r2
-	default:
-		r2 = min(a.r2, b.r2)
-	}
-	if r2 != 0 && r1 > r2 {
-		return 0, 0, 0, 0, false
-	}
-	return r1, c1, r2, c2, true
 }
 
 // applyFoldedRect sets the rect's style to the merge of every entry up to
@@ -887,8 +849,6 @@ func (w *Workbook) applyOp(sheet string, op pendingOp) error {
 			return err
 		}
 		return w.f.AutoFilter(sheet, tl+":"+br, nil)
-	case opAutoSize:
-		return w.autoSizeCols(sheet, op.a, op.b)
 	case opHyperlink:
 		link, linkType := op.s1, "External"
 		if strings.HasPrefix(link, "sheet://") {
@@ -928,72 +888,6 @@ func (w *Workbook) applyOp(sheet string, op pendingOp) error {
 		return w.f.SetPageLayout(sheet, &layout)
 	}
 	return w.applyOpPhase3(sheet, op)
-}
-
-// autoSizeCols approximates PhpSpreadsheet's auto-size: widest formatted
-// value per column (in characters) plus padding, capped at Excel's maximum.
-// Cells inside merged ranges are skipped, like PhpSpreadsheet — a merged
-// title spanning the column must not stretch it.
-func (w *Workbook) autoSizeCols(sheet string, c1, c2 int) error {
-	merged, err := w.f.GetMergeCells(sheet)
-	if err != nil {
-		return err
-	}
-	type rect struct{ r1, c1, r2, c2 int }
-	var merges []rect
-	for _, m := range merged {
-		mc1, mr1, err1 := excelize.CellNameToCoordinates(m.GetStartAxis())
-		mc2, mr2, err2 := excelize.CellNameToCoordinates(m.GetEndAxis())
-		if err1 == nil && err2 == nil {
-			merges = append(merges, rect{mr1, mc1, mr2, mc2})
-		}
-	}
-	inMerge := func(row, col int) bool {
-		for _, m := range merges {
-			if m.r1 <= row && row <= m.r2 && m.c1 <= col && col <= m.c2 {
-				return true
-			}
-		}
-		return false
-	}
-	rows, err := w.f.Rows(sheet)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	widest := make([]int, c2-c1+1)
-	rowNum := 0
-	for rows.Next() {
-		rowNum++
-		cols, err := rows.Columns()
-		if err != nil {
-			return err
-		}
-		for c := c1; c <= c2 && c <= len(cols); c++ {
-			if inMerge(rowNum, c) {
-				continue
-			}
-			if n := utf8.RuneCountInString(cols[c-1]); n > widest[c-c1] {
-				widest[c-c1] = n
-			}
-		}
-	}
-	if err := rows.Error(); err != nil {
-		return err
-	}
-	for i, n := range widest {
-		if n == 0 {
-			continue
-		}
-		width := float64(n) + 2
-		if width > 254 {
-			width = 254
-		}
-		if err := w.fSetColWidth(sheet, colWidthOp{c1: c1 + i, c2: c1 + i, width: width}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // hasAnyPendingWork reports whether any sheet still has queued structure work

@@ -160,6 +160,11 @@ final class Native
         self::check(\easy_excel_set_col_autosize($handle, $sheet, $startCol, $endCol));
     }
 
+    public static function clearColAutoSize(int $handle, string $sheet, int $startCol, int $endCol): void
+    {
+        self::check(\easy_excel_clear_col_autosize($handle, $sheet, $startCol, $endCol));
+    }
+
     public static function setRowHeight(int $handle, string $sheet, int $row, float $height): void
     {
         self::check(\easy_excel_set_row_height($handle, $sheet, $row, $height));
@@ -213,6 +218,35 @@ final class Native
     public static function setComment(int $handle, string $sheet, string $cell, string $author, string $text): void
     {
         self::check(\easy_excel_set_comment($handle, $sheet, $cell, $author, $text));
+    }
+
+    /** @return list<array{cell: string, author: string, text: string}> */
+    public static function getComments(int $handle, string $sheet): array
+    {
+        return \json_decode((string) self::unwrap(\easy_excel_get_comments($handle, $sheet)), true) ?: [];
+    }
+
+    public static function removeComment(int $handle, string $sheet, string $cell): void
+    {
+        self::check(\easy_excel_remove_comment($handle, $sheet, $cell));
+    }
+
+    /** True when the cell holds a value, a formula or a style. */
+    public static function cellExists(int $handle, string $sheet, string $cell): bool
+    {
+        return (bool) self::unwrap(\easy_excel_cell_exists($handle, $sheet, $cell));
+    }
+
+    /** @return list<array<string, mixed>> pictures already on the sheet, bytes base64-encoded */
+    public static function getImages(int $handle, string $sheet): array
+    {
+        return \json_decode((string) self::unwrap(\easy_excel_get_images($handle, $sheet)), true) ?: [];
+    }
+
+    /** Removes every picture anchored at the cell. */
+    public static function removeImages(int $handle, string $sheet, string $cell): void
+    {
+        self::check(\easy_excel_remove_images($handle, $sheet, $cell));
     }
 
     public static function definedName(int $handle, string $name, string $refersTo, string $scopeSheet): void

@@ -51,7 +51,7 @@ class Html extends BaseWriter
 
     protected array $cssCache = [];
 
-    public function __construct(private Spreadsheet $spreadsheet)
+    public function __construct(protected Spreadsheet $spreadsheet)
     {
     }
 

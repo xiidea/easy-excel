@@ -20,6 +20,22 @@ class Comment
         $this->text = (new RichText())->bind(fn () => $this->push());
     }
 
+    /** @internal a comment the workbook already holds; nothing is sent back */
+    public static function existing(Worksheet $worksheet, string $cell, string $author, string $text): self
+    {
+        $comment = new self($worksheet, $cell);
+        $comment->author = $author;
+        $comment->text = (new RichText($text))->bind(fn () => $comment->push());
+
+        return $comment;
+    }
+
+    /** @internal follow a row or column edit */
+    public function moveTo(string $cell): void
+    {
+        $this->cell = $cell;
+    }
+
     public function getText(): RichText
     {
         return $this->text;

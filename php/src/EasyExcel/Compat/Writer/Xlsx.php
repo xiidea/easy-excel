@@ -41,6 +41,7 @@ class Xlsx extends BaseWriter
         $this->processFlags($flags);
         $this->spreadsheet->flushAll();
         foreach ($this->spreadsheet->getAllSheets() as $sheet) {
+            $sheet->writeDrawings();
             $sheet->writeSparklines();
             $sheet->writePivotTables();
         }

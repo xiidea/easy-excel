@@ -49,6 +49,7 @@ class NumberFormat
 
             return $this;
         }
+        $this->worksheet->touchRange($this->range);
         // no flush: the Go style log is coordinate-based and keeps formats
         // queued before their rows stream-compatible
         Native::setNumberFormat(

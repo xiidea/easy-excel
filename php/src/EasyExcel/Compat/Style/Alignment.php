@@ -25,9 +25,9 @@ class Alignment
     private ?string $horizontal = null;
     private ?string $vertical = null;
     private ?bool $wrapText = null;
-    private bool $shrinkToFit = false;
-    private int $textRotation = 0;
-    private int $indent = 0;
+    private ?bool $shrinkToFit = null;
+    private ?int $textRotation = null;
+    private ?int $indent = null;
 
     public function __construct(private Style $style)
     {
@@ -101,16 +101,19 @@ class Alignment
 
     public function getShrinkToFit(): bool
     {
-        return $this->shrinkToFit;
+        return $this->shrinkToFit
+            ?? (bool) ($this->style->nativeComponent('alignment')['shrinkToFit'] ?? false);
     }
 
     public function getTextRotation(): int
     {
-        return $this->textRotation;
+        return $this->textRotation
+            ?? (int) ($this->style->nativeComponent('alignment')['textRotation'] ?? 0);
     }
 
     public function getIndent(): int
     {
-        return $this->indent;
+        return $this->indent
+            ?? (int) ($this->style->nativeComponent('alignment')['indent'] ?? 0);
     }
 }

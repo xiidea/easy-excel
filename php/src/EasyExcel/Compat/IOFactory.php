@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EasyExcel\Compat;
 
 use EasyExcel\Compat\Reader\Csv as CsvReader;
+use EasyExcel\Compat\Reader\IReader;
 use EasyExcel\Compat\Reader\Xlsx as XlsxReader;
 use EasyExcel\Compat\Writer\Csv as CsvWriter;
 use EasyExcel\Compat\Writer\Html as HtmlWriter;
@@ -19,8 +20,36 @@ abstract class IOFactory
     public const WRITER_CSV = 'Csv';
     public const WRITER_HTML = 'Html';
 
+    /** @var array<string, class-string<IWriter>> */
+    private static array $writers = [];
+
+    /** @var array<string, class-string<IReader>> */
+    private static array $readers = [];
+
+    /** @param class-string<IWriter> $writerClass replaces a built-in writer of the same type */
+    public static function registerWriter(string $writerType, string $writerClass): void
+    {
+        if (!\is_a($writerClass, IWriter::class, true)) {
+            throw new Writer\Exception('Registered writers must implement ' . IWriter::class);
+        }
+        self::$writers[$writerType] = $writerClass;
+    }
+
+    /** @param class-string<IReader> $readerClass replaces a built-in reader of the same type */
+    public static function registerReader(string $readerType, string $readerClass): void
+    {
+        if (!\is_a($readerClass, IReader::class, true)) {
+            throw new Reader\Exception('Registered readers must implement ' . IReader::class);
+        }
+        self::$readers[$readerType] = $readerClass;
+    }
+
     public static function createWriter(Spreadsheet $spreadsheet, string $writerType): IWriter
     {
+        if (isset(self::$writers[$writerType])) {
+            return new self::$writers[$writerType]($spreadsheet);
+        }
+
         return match ($writerType) {
             self::WRITER_XLSX => new XlsxWriter($spreadsheet),
             self::WRITER_CSV => new CsvWriter($spreadsheet),
@@ -38,8 +67,12 @@ abstract class IOFactory
         };
     }
 
-    public static function createReader(string $readerType): XlsxReader|CsvReader
+    public static function createReader(string $readerType): IReader
     {
+        if (isset(self::$readers[$readerType])) {
+            return new self::$readers[$readerType]();
+        }
+
         return match ($readerType) {
             self::READER_XLSX => new XlsxReader(),
             self::READER_CSV => new CsvReader(),

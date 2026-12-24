@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EasyExcel\Compat\Cell;
 
+use EasyExcel\Compat\Shared\StringHelper;
 use EasyExcel\Compat\Worksheet\Worksheet;
 use EasyExcel\Native;
 
@@ -81,6 +82,27 @@ class Cell
     public function getCoordinate(): string
     {
         return $this->coordinate;
+    }
+
+    public function getColumn(): string
+    {
+        return \rtrim($this->coordinate, '0123456789');
+    }
+
+    public function getRow(): int
+    {
+        return (int) \substr($this->coordinate, \strlen($this->getColumn()));
+    }
+
+    public function getValueString(): string
+    {
+        return StringHelper::convertToString($this->getValue(), false);
+    }
+
+    /** Index for Spreadsheet::getCellXfByIndex(); not the index in the saved file. */
+    public function getXfIndex(): int
+    {
+        return $this->worksheet->getParentOrThrow()->registerCellXf($this->getStyle()->describe());
     }
 
     public function getWorksheet(): Worksheet

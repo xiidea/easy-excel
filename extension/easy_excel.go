@@ -461,6 +461,63 @@ func easy_excel_set_comment(handle int64, sheet *C.zend_string, cell *C.zend_str
 	return errOnly(wb.SetComment(goStr(sheet), goStr(cell), goStr(author), goStr(text)))
 }
 
+//export_php:function easy_excel_clear_col_autosize(int $handle, string $sheet, int $startCol, int $endCol): ?string
+func easy_excel_clear_col_autosize(handle int64, sheet *C.zend_string, startCol int64, endCol int64) unsafe.Pointer {
+	wb, err := workbook(handle)
+	if err != nil {
+		return errOnly(err)
+	}
+	return errOnly(wb.ClearColAutoSize(goStr(sheet), int(startCol), int(endCol)))
+}
+
+//export_php:function easy_excel_get_comments(int $handle, string $sheet): array
+func easy_excel_get_comments(handle int64, sheet *C.zend_string) unsafe.Pointer {
+	wb, err := workbook(handle)
+	if err != nil {
+		return pair(nil, err)
+	}
+	out, err := wb.CommentsJSON(goStr(sheet))
+	return pair(out, err)
+}
+
+//export_php:function easy_excel_remove_comment(int $handle, string $sheet, string $cell): ?string
+func easy_excel_remove_comment(handle int64, sheet *C.zend_string, cell *C.zend_string) unsafe.Pointer {
+	wb, err := workbook(handle)
+	if err != nil {
+		return errOnly(err)
+	}
+	return errOnly(wb.RemoveComment(goStr(sheet), goStr(cell)))
+}
+
+//export_php:function easy_excel_cell_exists(int $handle, string $sheet, string $cell): array
+func easy_excel_cell_exists(handle int64, sheet *C.zend_string, cell *C.zend_string) unsafe.Pointer {
+	wb, err := workbook(handle)
+	if err != nil {
+		return pair(nil, err)
+	}
+	out, err := wb.CellExists(goStr(sheet), goStr(cell))
+	return pair(out, err)
+}
+
+//export_php:function easy_excel_get_images(int $handle, string $sheet): array
+func easy_excel_get_images(handle int64, sheet *C.zend_string) unsafe.Pointer {
+	wb, err := workbook(handle)
+	if err != nil {
+		return pair(nil, err)
+	}
+	out, err := wb.ImagesJSON(goStr(sheet))
+	return pair(out, err)
+}
+
+//export_php:function easy_excel_remove_images(int $handle, string $sheet, string $cell): ?string
+func easy_excel_remove_images(handle int64, sheet *C.zend_string, cell *C.zend_string) unsafe.Pointer {
+	wb, err := workbook(handle)
+	if err != nil {
+		return errOnly(err)
+	}
+	return errOnly(wb.RemoveImages(goStr(sheet), goStr(cell)))
+}
+
 //export_php:function easy_excel_defined_name(int $handle, string $name, string $refersTo, string $scopeSheet): ?string
 func easy_excel_defined_name(handle int64, name *C.zend_string, refersTo *C.zend_string, scopeSheet *C.zend_string) unsafe.Pointer {
 	wb, err := workbook(handle)
